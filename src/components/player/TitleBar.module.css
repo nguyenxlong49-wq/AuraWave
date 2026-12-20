@@ -1,0 +1,171 @@
+.titlebar {
+  position: relative;
+  z-index: 200;
+  height: var(--titlebar-height);
+  display: grid;
+  grid-template-columns: 260px minmax(360px, 1fr) 260px;
+  align-items: center;
+  padding: 0 0 0 var(--space-lg);
+  background: var(--color-bg-app);
+  -webkit-app-region: drag;
+  flex-shrink: 0;
+}
+
+.left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-right: 6px;
+}
+
+.logoCircle {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--color-accent-primary);
+  color: #000000;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.brandName {
+  font-weight: 800;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.navGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  -webkit-app-region: no-drag;
+}
+
+.historyBtn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #0f0f0f;
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.historyBtn:hover:not(:disabled) {
+  background: #1f1f1f;
+  color: #ffffff;
+}
+
+.historyBtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  -webkit-app-region: no-drag;
+}
+
+.homeBtn {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.14s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.homeBtn:hover {
+  background: var(--color-bg-surface-hover);
+  color: #ffffff;
+  transform: scale(1.04);
+}
+
+.homeBtnActive {
+  color: #ffffff;
+}
+
+.right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 100%;
+  gap: var(--space-sm);
+}
+
+.singPill {
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.singPill:hover {
+  background: rgba(255, 255, 255, 0.16);
+  transform: scale(1.03);
+}
+
+.singPillActive {
+  background: var(--color-accent-primary);
+  color: #000000;
+}
+
+.singPillActive:hover {
+  background: var(--color-accent-hover);
+}
+
+.winControls {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  margin-left: 6px;
+  -webkit-app-region: no-drag;
+}
+
+.winBtn {
+  width: 46px;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-secondary);
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.winBtn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.winClose:hover {
+  background: #e81123;
+  color: #ffffff;
+}

@@ -1,0 +1,163 @@
+.row {
+  display: grid;
+  grid-template-columns: 36px minmax(200px, 2.4fr) minmax(120px, 1.4fr) 44px 56px;
+  align-items: center;
+  gap: var(--space-md);
+  height: 56px;
+  padding: 0 var(--space-md);
+  border-radius: var(--radius-xs);
+  transition: background-color 0.1s ease;
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--color-bg-row-hover);
+}
+
+.activeRow {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.indexCell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.activeIndex {
+  color: var(--color-accent-primary);
+}
+
+.playHoverIcon {
+  display: none;
+  color: #ffffff;
+}
+
+.row:hover .indexNum {
+  display: none;
+}
+
+.row:hover .playHoverIcon {
+  display: inline-flex;
+}
+
+.trackInfo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #242424;
+}
+
+.meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.title {
+  font-weight: 500;
+  font-size: 15px;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.activeRow .title {
+  color: var(--color-accent-primary);
+}
+
+.subLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cachedDot {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--color-accent-primary);
+  color: #000000;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.artist {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row:hover .artist {
+  color: #ffffff;
+}
+
+.album {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row:hover .album {
+  color: #ffffff;
+}
+
+.likeBtn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-secondary);
+  opacity: 0;
+  transition: opacity 0.12s ease, transform 0.12s ease, color 0.12s ease;
+}
+
+.row:hover .likeBtn {
+  opacity: 1;
+}
+
+.liked {
+  opacity: 1;
+  color: var(--color-accent-primary);
+}
+
+.likeBtn:hover {
+  transform: scale(1.1);
+  color: #ffffff;
+}
+
+.liked:hover {
+  color: var(--color-accent-hover);
+}
+
+.duration {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}

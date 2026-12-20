@@ -1,0 +1,34 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+rust-backend/target/
+release/
+screenshots/
+
+# Personal Listening Data, Offline Audio Cache & Taste Profile (NEVER COMMIT)
+cache/
+bin/
+taste_profile.json
+*taste_profile*.json
+*.m4a
+*.webm
+*.mp3
+*.part
+*.tmp
+
+# Bundled Native Executables (rebuilt or auto-fetched during install:app)
+electron/*.exe
+electron/audio-server.cjs
+server/bin/*.exe
+
+# Environment, Secrets & Logs
+.env
+.env.*
+*.log
+debug.log
+
+# OS / Editor Metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

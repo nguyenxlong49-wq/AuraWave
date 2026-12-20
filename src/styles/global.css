@@ -1,0 +1,283 @@
+@import './tokens.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--color-bg-app);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+img {
+  -webkit-user-drag: none;
+}
+
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+*:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.28);
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.5) !important;
+}
+
+/* ---------- App shell ---------- */
+.aw-app-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  background: var(--color-bg-app);
+}
+
+.aw-workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--library-width) minmax(0, 1fr) var(--right-panel-width);
+  gap: var(--space-sm);
+  padding: 0 var(--space-sm);
+}
+
+.aw-workspace--no-right {
+  grid-template-columns: var(--library-width) minmax(0, 1fr);
+}
+
+@media (max-width: 1180px) {
+  .aw-workspace {
+    grid-template-columns: 84px minmax(0, 1fr) var(--right-panel-width);
+  }
+  .aw-workspace--no-right {
+    grid-template-columns: 84px minmax(0, 1fr);
+  }
+}
+
+.aw-panel {
+  background: var(--color-bg-canvas);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  min-height: 0;
+  position: relative;
+}
+
+/* ---------- Animations ---------- */
+@keyframes aw-eq-bounce {
+  0%, 100% { transform: scaleY(0.3); }
+  50% { transform: scaleY(1); }
+}
+
+@keyframes aw-spin-anim {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes aw-shimmer {
+  0% { background-position: -400px 0; }
+  100% { background-position: 400px 0; }
+}
+
+@keyframes aw-fade-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.aw-spin {
+  animation: aw-spin-anim 0.8s linear infinite;
+}
+
+.aw-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  width: 14px;
+  height: 14px;
+}
+
+.aw-eq span {
+  flex: 1;
+  height: 100%;
+  background: var(--color-accent-primary);
+  border-radius: 1px;
+  transform-origin: bottom;
+  animation: aw-eq-bounce 0.9s ease-in-out infinite;
+}
+.aw-eq span:nth-child(2) { animation-delay: 0.25s; }
+.aw-eq span:nth-child(3) { animation-delay: 0.5s; }
+.aw-eq--paused span { animation-play-state: paused; }
+
+.aw-skeleton {
+  background: linear-gradient(90deg, #1d1d1d 0%, #2a2a2a 50%, #1d1d1d 100%);
+  background-size: 800px 100%;
+  animation: aw-shimmer 1.4s linear infinite;
+  border-radius: var(--radius-sm);
+}
+
+.aw-fade-in {
+  animation: aw-fade-up 0.35s var(--ease-out) both;
+}
+
+/* ---------- Spotify-style range sliders ---------- */
+.aw-range {
+  --pct: 0%;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 12px;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+}
+.aw-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--range-fill, #ffffff) var(--pct),
+    var(--range-track, rgba(255, 255, 255, 0.3)) var(--pct)
+  );
+}
+.aw-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.aw-range:hover,
+.aw-range:focus-visible {
+  --range-fill: var(--color-accent-primary);
+}
+.aw-range:hover::-webkit-slider-thumb,
+.aw-range:active::-webkit-slider-thumb,
+.aw-range:focus-visible::-webkit-slider-thumb {
+  opacity: 1;
+}
+
+/* Generic icon button */
+.aw-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--color-text-secondary);
+  transition: color 0.12s ease, transform 0.12s ease, background-color 0.12s ease;
+  position: relative;
+  flex-shrink: 0;
+}
+.aw-icon-btn:hover {
+  color: var(--color-text-primary);
+  transform: scale(1.04);
+}
+.aw-icon-btn:active {
+  transform: scale(0.96);
+  color: var(--color-text-secondary);
+}
+.aw-icon-btn--active {
+  color: var(--color-accent-primary);
+}
+.aw-icon-btn--active:hover {
+  color: var(--color-accent-hover);
+}
+.aw-icon-btn--active::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translateX(-50%);
+}
+.aw-icon-btn--circle:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* Big green play button */
+.aw-play-fab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--color-accent-primary);
+  color: #000;
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.3);
+  transition: transform 0.12s ease, background-color 0.12s ease;
+  flex-shrink: 0;
+}
+.aw-play-fab:hover {
+  background: var(--color-accent-hover);
+  transform: scale(1.04);
+}
+.aw-play-fab:active {
+  transform: scale(0.97);
+  background: var(--color-accent-press);
+}
+
+/* Toast */
+.aw-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--playerbar-height) + 24px);
+  transform: translateX(-50%);
+  background: #ffffff;
+  color: #000;
+  font-weight: 600;
+  padding: 10px 18px;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-menu);
+  z-index: 500;
+  animation: aw-fade-up 0.25s var(--ease-out) both;
+}
+
+.aw-ellipsis {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

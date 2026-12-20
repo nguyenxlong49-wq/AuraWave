@@ -1,0 +1,85 @@
+/* ==========================================================================
+   AuraWave Design Tokens — v2 "Spotify × Apple Music"
+   Neutral true-black surfaces (Spotify) + vibrant artwork-driven colour (Apple)
+   ========================================================================== */
+
+:root {
+  /* Surfaces */
+  --color-bg-app: #000000;
+  --color-bg-sidebar: #121212;
+  --color-bg-canvas: #121212;
+  --color-bg-surface: #1f1f1f;
+  --color-bg-surface-hover: #2a2a2a;
+  --color-bg-elevated: #282828;
+  --color-bg-card: #181818;
+  --color-bg-card-hover: #232323;
+  --color-bg-row-hover: rgba(255, 255, 255, 0.1);
+  --color-bg-glass: rgba(18, 18, 18, 0.72);
+  --color-bg-glass-player: rgba(0, 0, 0, 0.92);
+
+  /* Text */
+  --color-text-primary: #ffffff;
+  --color-text-secondary: #b3b3b3;
+  --color-text-muted: #7c7c7c;
+  --color-text-on-accent: #000000;
+
+  /* Accent */
+  --color-accent-primary: #1ed760;
+  --color-accent-hover: #3be477;
+  --color-accent-press: #169c46;
+  --color-accent-subtle: rgba(30, 215, 96, 0.14);
+  --color-accent-violet: #8b5cf6;
+  --color-danger: #f3727f;
+  --color-warning: #ffa42b;
+
+  /* Borders */
+  --color-border-subtle: rgba(255, 255, 255, 0.07);
+  --color-border-strong: rgba(255, 255, 255, 0.16);
+  --color-border-accent: rgba(30, 215, 96, 0.5);
+
+  /* Dynamic artwork colour (updated at runtime) */
+  --dyn-rgb: 83, 83, 83;
+
+  /* Spacing */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 24px;
+  --space-2xl: 32px;
+  --space-3xl: 48px;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 20px;
+  --radius-full: 9999px;
+
+  /* Typography */
+  --font-sans: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-display: 'Inter', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+
+  --text-xs: 11px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 16px;
+  --text-lg: 24px;
+  --text-xl: 32px;
+  --text-2xl: 48px;
+  --text-hero: 76px;
+
+  /* Effects */
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-cover: 0 4px 60px rgba(0, 0, 0, 0.55);
+  --shadow-menu: 0 16px 24px rgba(0, 0, 0, 0.3), 0 6px 8px rgba(0, 0, 0, 0.2);
+  --ease-out: cubic-bezier(0.3, 0, 0, 1);
+
+  /* Layout */
+  --titlebar-height: 64px;
+  --library-width: 300px;
+  --right-panel-width: 340px;
+  --playerbar-height: 80px;
+}

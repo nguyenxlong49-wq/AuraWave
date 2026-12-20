@@ -1,0 +1,277 @@
+.overlay {
+  position: fixed;
+  top: var(--titlebar-height);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 180;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: #0a0a0c;
+  animation: fadeIn 0.28s ease-out;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: scale(0.99); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes floatMesh {
+  0%, 100% { transform: scale(1.25) translate(0, 0); }
+  50% { transform: scale(1.35) translate(-3%, 2%); }
+}
+
+.bgMesh {
+  position: absolute;
+  inset: -12%;
+  background-size: cover;
+  background-position: center;
+  filter: blur(78px) saturate(190%) brightness(0.42);
+  animation: floatMesh 18s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.bgTint {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at 25% 45%,
+    rgba(0, 0, 0, 0.18) 0%,
+    rgba(0, 0, 0, 0.62) 100%
+  );
+  pointer-events: none;
+}
+
+.closeBar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 28px 0 28px;
+  flex-shrink: 0;
+}
+
+.closeBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(16px);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.closeBtn:hover {
+  background: rgba(255, 255, 255, 0.22);
+  transform: scale(1.03);
+}
+
+.syncBtn {
+  background: rgba(30, 215, 96, 0.22);
+  border: 1px solid rgba(30, 215, 96, 0.55);
+  color: #ffffff;
+}
+
+.syncBtn:hover {
+  background: rgba(30, 215, 96, 0.36);
+}
+
+/* CRITICAL: explicit minmax(0, 1fr) row height so grid child .lyricsScroll gets bounded height and scrolls 100% to bottom */
+.stage {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 380px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 56px;
+  align-items: stretch;
+  max-width: 1280px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 8px 48px 24px 48px;
+}
+
+.leftCol {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.art {
+  width: 300px;
+  height: 300px;
+  border-radius: 16px;
+  object-fit: cover;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65);
+  flex-shrink: 0;
+}
+
+.meta {
+  width: 300px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.title {
+  font-size: 23px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.artist {
+  font-size: 15px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.progressWrap {
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.timeRow {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.62);
+  font-variant-numeric: tabular-nums;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.applePlayBtn {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.94);
+  color: #000000;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.4);
+  transition: transform 0.14s ease;
+}
+
+.applePlayBtn:hover {
+  transform: scale(1.06);
+}
+
+.appleNavBtn {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.1);
+  transition: background-color 0.14s ease, transform 0.12s ease;
+}
+
+.appleNavBtn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  transform: scale(1.06);
+}
+
+/* Bounded scroll viewport + inner block wrapper so bottom padding & last lines scroll 100% into view */
+.lyricsScroll {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 10%,
+    black 88%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 10%,
+    black 88%,
+    transparent 100%
+  );
+}
+
+.lyricsInner {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 110px 24px 0 12px;
+}
+
+.bottomSpacer {
+  height: 46vh;
+  min-height: 240px;
+  flex-shrink: 0;
+}
+
+.line {
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1.32;
+  letter-spacing: -0.02em;
+  color: rgba(255, 255, 255, 0.34);
+  filter: blur(0.5px);
+  transform-origin: left center;
+  transition: color 0.26s ease, transform 0.26s ease, filter 0.26s ease,
+    text-shadow 0.26s ease;
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.line:hover {
+  color: rgba(255, 255, 255, 0.78);
+  filter: none;
+}
+
+.lineActive {
+  color: #ffffff;
+  filter: none;
+  transform: scale(1.03);
+  text-shadow: 0 4px 28px rgba(255, 255, 255, 0.32);
+}
+
+.plainBlock {
+  white-space: pre-wrap;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.68;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+@media (max-width: 960px) {
+  .stage {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px 24px;
+  }
+  .leftCol {
+    display: none;
+  }
+}

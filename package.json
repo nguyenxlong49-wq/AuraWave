@@ -1,0 +1,39 @@
+{
+  "name": "aurawave-music",
+  "version": "2.1.0",
+  "description": "AuraWave — Personal Dark Windows Music Player (Rust Audio Engine, Full-length streaming, Synced Karaoke Lyrics & Personalized Recommendations)",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev:server": "electron\\aurawave-server.exe",
+    "dev:ui": "vite --port 5173",
+    "dev:web": "concurrently -k \"npm run dev:server\" \"npm run dev:ui\"",
+    "dev": "concurrently -k \"npm run dev:server\" \"npm run dev:ui\" \"wait-on http://127.0.0.1:5173 http://127.0.0.1:47831/api/health && electron electron/main.cjs --dev\"",
+    "build:server": "powershell -NoProfile -Command \"$env:PATH = \\\"$env:USERPROFILE\\.cargo\\bin;C:\\msys64\\ucrt64\\bin;$env:PATH\\\"; cargo build --manifest-path rust-backend/Cargo.toml --release --target x86_64-pc-windows-gnu; Copy-Item -Force rust-backend/target/x86_64-pc-windows-gnu/release/aurawave-server.exe electron/aurawave-server.exe\"",
+    "build": "tsc && vite build && npm run build:server",
+    "install:app": "npm run build && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows-app.ps1",
+    "start": "npm run build:server && electron electron/main.cjs"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "youtubei.js": "^13.4.0"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.13.4",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.3",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "electron": "^34.2.0",
+    "rcedit": "^5.0.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "wait-on": "^8.0.2"
+  }
+}

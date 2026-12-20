@@ -1,0 +1,1381 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Play, Pause, Shuffle, Clock3, Sparkles, RefreshCw } from 'lucide-react';
+import {
+  CollectionMeta,
+  HomeSection,
+  LyricsResponse,
+  RecommendationsResponse,
+  RepeatMode,
+  RightPanelMode,
+  Track,
+  View,
+} from './types/music';
+import {
+  API_BASE,
+  greeting,
+  loadJSON,
+  prewarmTracks,
+  saveJSON,
+  sendTasteEvent,
+  streamUrl,
+  totalDurationLabel,
+} from './lib/api';
+import { useDominantColor } from './hooks/useDominantColor';
+import { TitleBar } from './components/player/TitleBar';
+import { Sidebar } from './components/player/Sidebar';
+import { TrackCard } from './components/player/TrackCard';
+import { TrackRow } from './components/player/TrackRow';
+import { LyricsPanel } from './components/player/LyricsPanel';
+import { ImmersiveLyrics } from './components/player/ImmersiveLyrics';
+import { PlayerBar } from './components/player/PlayerBar';
+import { CoverTile } from './components/ui/CoverTile';
+import styles from './App.module.css';
+
+const FAVORITES_KEY = 'aurawave_favorites_v1';
+const RECENT_TRACKS_KEY = 'aurawave_recent_tracks_v1';
+const LYRIC_OFFSETS_KEY = 'aurawave_lyric_offsets_v1';
+
+const COLLECTIONS: CollectionMeta[] = [
+  {
+    id: 'for-you',
+    title: 'Đài Phát Hợp Gu',
+    kindLabel: 'Dành riêng cho bạn',
+    description: 'Tự động học từ lịch sử nghe & bài hát yêu thích của bạn bằng thuật toán Rust.',
+    gradient: ['#1db954', '#0f4c81'],
+    icon: 'wave',
+  },
+  {
+    id: 'liked',
+    title: 'Bài hát đã thích',
+    kindLabel: 'Danh sách phát',
+    description: 'Những ca khúc bạn đã lưu lại để nghe trọn đời.',
+    gradient: ['#450af5', '#8e8ee5'],
+    icon: 'heart',
+  },
+  {
+    id: 'offline',
+    title: 'Đã tải Offline',
+    kindLabel: 'Bộ nhớ cục bộ',
+    description: 'Tự động lưu trên ổ cứng Windows — phát tức thì 0ms không cần mạng.',
+    gradient: ['#006450', '#1ed760'],
+    icon: 'download',
+  },
+  {
+    id: 'recent',
+    title: 'Nghe gần đây',
+    kindLabel: 'Lịch sử phát',
+    description: 'Các bài hát bạn vừa thưởng thức trên AuraWave.',
+    gradient: ['#1e3264', '#509bf5'],
+    icon: 'clock',
+  },
+  {
+    id: 'vpop-select',
+    title: 'V-Pop Hits Tuyển Chọn',
+    kindLabel: 'Tuyển tập',
+    description: 'Sơn Tùng M-TP, HIEUTHUHAI, Wren Evans và những bản hit Việt đỉnh nhất.',
+    gradient: ['#e8115b', '#ff7b29'],
+    icon: 'wave',
+    query: 'V-Pop hits mới nhất',
+  },
+  {
+    id: 'indie-vn',
+    title: 'Indie Việt Đêm Khuya',
+    kindLabel: 'Tuyển tập',
+    description: 'Vũ., Ngọt, Cá Hồi Hoang và những giai điệu tự sự nhẹ nhàng.',
+    gradient: ['#148a08', '#0d73ec'],
+    icon: 'wave',
+    query: 'Nhạc Indie Việt chill',
+  },
+  {
+    id: 'usuk-pop',
+    title: 'US-UK Pop Anthems',
+    kindLabel: 'Tuyển tập',
+    description: 'The Weeknd, Billie Eilish, Taylor Swift, Bruno Mars.',
+    gradient: ['#8d67ab', '#e8115b'],
+    icon: 'wave',
+    query: 'Top global pop hits',
+  },
+  {
+    id: 'lofi-focus',
+    title: 'Lofi Chill & Coding',
+    kindLabel: 'Tuyển tập',
+    description: 'Nhịp beat êm dịu giúp tập trung học tập và làm việc.',
+    gradient: ['#27856a', '#1e3264'],
+    icon: 'wave',
+    query: 'Lofi hip hop chill beats',
+  },
+];
+
+const BROWSE_CATEGORIES = [
+  { title: 'Nhạc Trẻ V-Pop', query: 'nhạc trẻ V-Pop hot', bg: '#e8115b' },
+  { title: 'Hip-Hop & Rap Việt', query: 'Rap Việt hot hits', bg: '#dc148c' },
+  { title: 'Pop Quốc Tế', query: 'Global Pop Hits', bg: '#148a08' },
+  { title: 'K-Pop Thịnh Hành', query: 'K-Pop trending hits', bg: '#8d67ab' },
+  { title: 'Indie & Acoustic', query: 'Acoustic Indie Việt', bg: '#e13300' },
+  { title: 'Remix & Vinahouse', query: 'Nhạc trẻ Remix hot', bg: '#1e3264' },
+  { title: 'R&B Chill', query: 'R&B chill songs', bg: '#7358ff' },
+  { title: 'Lofi Làm Việc', query: 'Lofi chill study beats', bg: '#006450' },
+];
+
+function hexToRgbTuple(hex: string): string {
+  const c = hex.replace('#', '');
+  const r = parseInt(c.slice(0, 2), 16);
+  const g = parseInt(c.slice(2, 4), 16);
+  const b = parseInt(c.slice(4, 6), 16);
+  return `${r}, ${g}, ${b}`;
+}
+
+export const App: React.FC = () => {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const scrollAreaRef = useRef<HTMLDivElement | null>(null);
+  const searchSeqRef = useRef(0);
+
+  // Navigation history stack
+  const [navStack, setNavStack] = useState<View[]>([{ kind: 'home' }]);
+  const [navIndex, setNavIndex] = useState(0);
+  const activeView = navStack[navIndex] || { kind: 'home' };
+
+  useEffect(() => {
+    scrollAreaRef.current?.scrollTo({ top: 0 });
+  }, [navIndex, activeView.kind]);
+
+  const navigateTo = useCallback(
+    (next: View) => {
+      setNavStack((prev) => {
+        const cur = prev[navIndex];
+        if (
+          cur &&
+          cur.kind === next.kind &&
+          (cur.kind !== 'collection' ||
+            (next.kind === 'collection' && cur.id === next.id))
+        ) {
+          return prev;
+        }
+        const sliced = prev.slice(0, navIndex + 1);
+        return [...sliced, next];
+      });
+      setNavIndex((prev) => {
+        const cur = navStack[prev];
+        if (
+          cur &&
+          cur.kind === next.kind &&
+          (cur.kind !== 'collection' ||
+            (next.kind === 'collection' && cur.id === next.id))
+        ) {
+          return prev;
+        }
+        return prev + 1;
+      });
+    },
+    [navIndex, navStack]
+  );
+
+  const [homeFilter, setHomeFilter] = useState<'all' | 'vn' | 'intl'>('all');
+  const [homeSections, setHomeSections] = useState<HomeSection[]>([]);
+  const [homeLoading, setHomeLoading] = useState(true);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchResults, setSearchResults] = useState<Track[]>([]);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const [cachedTracks, setCachedTracks] = useState<Track[]>([]);
+  const [cachedIds, setCachedIds] = useState<Set<string>>(new Set());
+  const [playlistCache, setPlaylistCache] = useState<Record<string, Track[]>>({});
+  const [playlistLoadingId, setPlaylistLoadingId] = useState<string | null>(null);
+
+  const [favorites, setFavorites] = useState<Track[]>(() =>
+    loadJSON<Track[]>(FAVORITES_KEY, [])
+  );
+  const [recentTracks, setRecentTracks] = useState<Track[]>(() =>
+    loadJSON<Track[]>(RECENT_TRACKS_KEY, [])
+  );
+  const [lyricOffsets, setLyricOffsets] = useState<Record<string, number>>(() =>
+    loadJSON<Record<string, number>>(LYRIC_OFFSETS_KEY, {})
+  );
+  const [recommendations, setRecommendations] =
+    useState<RecommendationsResponse>({
+      topArtists: [],
+      seedTitles: [],
+      tracks: [],
+    });
+  const [recsLoading, setRecsLoading] = useState(false);
+
+  const [queue, setQueue] = useState<Track[]>([]);
+  const [playingCollectionId, setPlayingCollectionId] = useState<string | null>(
+    null
+  );
+  const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(0.85);
+  const [isMuted, setIsMuted] = useState(false);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
+
+  const [rightPanelMode, setRightPanelMode] =
+    useState<RightPanelMode>('nowplaying');
+  const [immersiveLyrics, setImmersiveLyrics] = useState(false);
+  const [lyrics, setLyrics] = useState<LyricsResponse | null>(null);
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+
+  const dynRgb = useDominantColor(currentTrack?.coverUrl);
+
+  const favoriteIds = useMemo(
+    () => new Set(favorites.map((t) => t.videoId)),
+    [favorites]
+  );
+
+  useEffect(() => saveJSON(FAVORITES_KEY, favorites), [favorites]);
+  useEffect(() => saveJSON(RECENT_TRACKS_KEY, recentTracks), [recentTracks]);
+  useEffect(() => saveJSON(LYRIC_OFFSETS_KEY, lyricOffsets), [lyricOffsets]);
+
+  const refreshRecommendations = useCallback(async () => {
+    setRecsLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/recommendations`);
+      if (!res.ok) return;
+      const data = (await res.json()) as RecommendationsResponse;
+      if (data && Array.isArray(data.tracks)) {
+        setRecommendations(data);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setRecsLoading(false);
+    }
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => {
+      setToastMsg((cur) => (cur === msg ? null : cur));
+    }, 2200);
+  }, []);
+
+  const refreshCacheList = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/cache`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.tracks)) {
+        setCachedTracks(data.tracks);
+        setCachedIds(new Set(data.tracks.map((t: Track) => t.videoId)));
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Load multi-shelf Home + fallback discover
+  useEffect(() => {
+    let cancelled = false;
+    const init = async () => {
+      setHomeLoading(true);
+      try {
+        // Fast initial starter/discover so player has a track ready within 200ms
+        fetch(`${API_BASE}/api/discover`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (!cancelled && Array.isArray(d?.tracks) && d.tracks.length > 0) {
+              setCurrentTrack((prev) => prev || d.tracks[0]);
+              setQueue((prev) => (prev.length ? prev : d.tracks));
+            }
+          })
+          .catch(() => {});
+
+        // Sync existing user taste profile & load personalized "Hợp Gu" tracks
+        sendTasteEvent({
+          eventType: 'sync',
+          favorites: loadJSON<Track[]>(FAVORITES_KEY, []),
+          recentTracks: loadJSON<Track[]>(RECENT_TRACKS_KEY, []),
+        });
+        refreshRecommendations();
+
+        const res = await fetch(`${API_BASE}/api/home`);
+        if (res.ok) {
+          const data = await res.json();
+          if (!cancelled && Array.isArray(data.sections)) {
+            setHomeSections(data.sections);
+            const firstTrack = data.sections[0]?.tracks?.[0];
+            if (firstTrack) {
+              setCurrentTrack((prev) => prev || firstTrack);
+              setQueue((prev) =>
+                prev.length ? prev : data.sections[0].tracks
+              );
+            }
+          }
+        }
+        await refreshCacheList();
+      } catch {
+        if (!cancelled) {
+          setErrorMsg('Đang khởi động Audio Engine nội bộ...');
+        }
+      } finally {
+        if (!cancelled) setHomeLoading(false);
+      }
+    };
+    init();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshCacheList]);
+
+  // Fetch synced karaoke lyrics whenever currentTrack changes
+  useEffect(() => {
+    if (!currentTrack) return;
+    let cancelled = false;
+    setLyricsLoading(true);
+    setLyrics(null);
+
+    const params = new URLSearchParams({
+      videoId: currentTrack.videoId,
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      duration: String(Math.round(duration || currentTrack.durationSec || 0)),
+    });
+
+    fetch(`${API_BASE}/api/lyrics?${params.toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: LyricsResponse | null) => {
+        if (!cancelled && data) setLyrics(data);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLyricsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack]);
+
+  // Load curated collection tracks when visiting a query-backed collection
+  useEffect(() => {
+    if (activeView.kind !== 'collection') return;
+    const meta = COLLECTIONS.find((c) => c.id === activeView.id);
+    if (!meta?.query || playlistCache[meta.id]) return;
+
+    let cancelled = false;
+    setPlaylistLoadingId(meta.id);
+    fetch(`${API_BASE}/api/search?q=${encodeURIComponent(meta.query)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && Array.isArray(data?.tracks)) {
+          setPlaylistCache((prev) => ({ ...prev, [meta.id]: data.tracks }));
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setPlaylistLoadingId(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeView, playlistCache]);
+
+  const handleSearch = useCallback(
+    async (q: string, syncInput = true) => {
+      const trimmed = q.trim();
+      if (syncInput) setSearchQuery(q);
+      navigateTo({ kind: 'search' });
+      if (!trimmed) return;
+
+      if (syncInput) {
+        sendTasteEvent({ eventType: 'search', query: trimmed });
+      }
+      setSearchLoading(true);
+      setErrorMsg(null);
+      const seq = ++searchSeqRef.current;
+      try {
+        const res = await fetch(
+          `${API_BASE}/api/search?q=${encodeURIComponent(trimmed)}`
+        );
+        if (!res.ok) throw new Error('Search failed');
+        const data = await res.json();
+        if (seq === searchSeqRef.current) {
+          setSearchResults(data.tracks || []);
+        }
+      } catch {
+        if (seq === searchSeqRef.current) {
+          setErrorMsg('Không thể tìm kiếm bài hát lúc này.');
+        }
+      } finally {
+        if (seq === searchSeqRef.current) setSearchLoading(false);
+      }
+    },
+    [navigateTo]
+  );
+
+  // Live Spotify-style search update when on Search view
+  useEffect(() => {
+    if (activeView.kind !== 'search') return;
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return;
+    const timer = window.setTimeout(() => {
+      handleSearch(trimmed, false);
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, activeView.kind, handleSearch]);
+
+  const recordRecent = useCallback((track: Track) => {
+    setRecentTracks((prev) =>
+      [track, ...prev.filter((t) => t.videoId !== track.videoId)].slice(0, 30)
+    );
+  }, []);
+
+  const playTrack = useCallback(
+    (track: Track, contextList?: Track[], collectionId: string | null = null) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+
+      if (contextList && contextList.length > 0) setQueue(contextList);
+      setPlayingCollectionId(collectionId);
+
+      if (currentTrack?.videoId === track.videoId && audio.src) {
+        if (audio.paused) audio.play().catch(() => {});
+        else audio.pause();
+        return;
+      }
+
+      setErrorMsg(null);
+      setCurrentTrack(track);
+      recordRecent(track);
+      sendTasteEvent({ eventType: 'play', track });
+      setCurrentTime(0);
+      setDuration(track.durationSec || 0);
+      setIsBuffering(true);
+
+      const url = streamUrl(track);
+      audio.src = url;
+      audio
+        .play()
+        .then(() => {
+          setIsPlaying(true);
+          setTimeout(refreshCacheList, 6000);
+        })
+        .catch((err: any) => {
+          // Ignore AbortError when user rapidly clicks another song while loading
+          if (err?.name === 'AbortError') return;
+          // Auto-retry once after 900ms for cold/fallback stream extraction
+          window.setTimeout(() => {
+            if (audioRef.current?.src && audioRef.current.paused) {
+              audioRef.current.load();
+              audioRef.current
+                .play()
+                .then(() => {
+                  setIsPlaying(true);
+                  setIsBuffering(false);
+                })
+                .catch((retryErr: any) => {
+                  if (retryErr?.name === 'AbortError') return;
+                  setIsBuffering(false);
+                  setErrorMsg(
+                    `Bài hát "${track.title}" hiện bị giới hạn bản quyền vùng hoặc độ tuổi trên YouTube.`
+                  );
+                });
+            }
+          }, 900);
+        });
+    },
+    [currentTrack, recordRecent, refreshCacheList]
+  );
+
+  const handleTogglePlay = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio || !currentTrack) return;
+
+    if (!audio.src) {
+      setIsBuffering(true);
+      recordRecent(currentTrack);
+      sendTasteEvent({ eventType: 'play', track: currentTrack });
+      audio.src = streamUrl(currentTrack);
+      audio
+        .play()
+        .then(() => setTimeout(refreshCacheList, 6000))
+        .catch(() => setIsBuffering(false));
+      return;
+    }
+
+    if (audio.paused) audio.play().catch(() => {});
+    else audio.pause();
+  }, [currentTrack, recordRecent, refreshCacheList]);
+
+  const handleNext = useCallback(() => {
+    if (!queue.length || !currentTrack) return;
+    if (shuffle && queue.length > 1) {
+      const pool = queue.filter((t) => t.videoId !== currentTrack.videoId);
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      if (pick) playTrack(pick, undefined, playingCollectionId);
+      return;
+    }
+    const idx = queue.findIndex((t) => t.videoId === currentTrack.videoId);
+    const nextIdx = idx >= 0 ? (idx + 1) % queue.length : 0;
+    playTrack(queue[nextIdx], undefined, playingCollectionId);
+  }, [queue, currentTrack, shuffle, playTrack, playingCollectionId]);
+
+  const handlePrev = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio && audio.currentTime > 3) {
+      audio.currentTime = 0;
+      return;
+    }
+    if (!queue.length || !currentTrack) return;
+    const idx = queue.findIndex((t) => t.videoId === currentTrack.videoId);
+    const prevIdx = idx > 0 ? idx - 1 : queue.length - 1;
+    playTrack(queue[prevIdx], undefined, playingCollectionId);
+  }, [queue, currentTrack, playTrack, playingCollectionId]);
+
+  const handleSeek = useCallback((sec: number) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.currentTime = sec;
+    setCurrentTime(sec);
+  }, []);
+
+  const handleToggleLike = useCallback(
+    (track: Track) => {
+      setFavorites((prev) => {
+        const exists = prev.some((t) => t.videoId === track.videoId);
+        if (exists) {
+          sendTasteEvent({ eventType: 'unlike', track });
+          showToast('Đã xóa khỏi Bài hát đã thích');
+          window.setTimeout(refreshRecommendations, 600);
+          return prev.filter((t) => t.videoId !== track.videoId);
+        }
+        sendTasteEvent({ eventType: 'like', track });
+        showToast('Đã thêm vào Bài hát đã thích • Đã cập nhật Gu âm nhạc');
+        window.setTimeout(refreshRecommendations, 600);
+        return [track, ...prev];
+      });
+    },
+    [showToast, refreshRecommendations]
+  );
+
+  const currentLyricOffset = currentTrack
+    ? lyricOffsets[currentTrack.videoId] || 0
+    : 0;
+
+  const handleAdjustLyricOffset = useCallback(
+    (delta: number, reset = false) => {
+      if (!currentTrack) return;
+      setLyricOffsets((prev) => {
+        const cur = prev[currentTrack.videoId] || 0;
+        const nextVal = reset
+          ? 0
+          : Math.round((cur + delta) * 10) / 10;
+        return { ...prev, [currentTrack.videoId]: nextVal };
+      });
+    },
+    [currentTrack]
+  );
+
+  // Global Spacebar play/pause when not focused in an input
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        handleTogglePlay();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [handleTogglePlay]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.volume = isMuted ? 0 : volume;
+    }
+  }, [volume, isMuted]);
+
+  // Pre-warm current + next 2 tracks in queue so pressing Play / Next starts in ~30ms
+  useEffect(() => {
+    if (!currentTrack) return;
+    const toWarm: Track[] = [currentTrack];
+    if (queue.length > 1) {
+      const idx = queue.findIndex((t) => t.videoId === currentTrack.videoId);
+      if (idx >= 0) {
+        toWarm.push(queue[(idx + 1) % queue.length]);
+        if (queue.length > 2) toWarm.push(queue[(idx + 2) % queue.length]);
+      }
+    }
+    prewarmTracks(toWarm, true);
+  }, [currentTrack, queue]);
+
+  // Windows 11 Hardware Media Keys
+  useEffect(() => {
+    if (!('mediaSession' in navigator) || !currentTrack) return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      album: currentTrack.album,
+      artwork: [{ src: currentTrack.coverUrl, sizes: '512x512', type: 'image/jpeg' }],
+    });
+    navigator.mediaSession.setActionHandler('play', handleTogglePlay);
+    navigator.mediaSession.setActionHandler('pause', handleTogglePlay);
+    navigator.mediaSession.setActionHandler('previoustrack', handlePrev);
+    navigator.mediaSession.setActionHandler('nexttrack', handleNext);
+  }, [currentTrack, handleTogglePlay, handlePrev, handleNext]);
+
+  // Debug helper for UI capture verification
+  useEffect(() => {
+    window.__awDebug = {
+      goHome: () => navigateTo({ kind: 'home' }),
+      openCollection: (id: string) => navigateTo({ kind: 'collection', id }),
+      openSearch: (q?: string) => {
+        if (typeof q === 'string') handleSearch(q, true);
+        else navigateTo({ kind: 'search' });
+      },
+      setImmersive: (open: boolean) => setImmersiveLyrics(open),
+      setRightMode: (m: RightPanelMode) => setRightPanelMode(m),
+    };
+  }, [navigateTo, handleSearch]);
+
+  const localTracksPool = useMemo(() => {
+    const map = new Map<string, Track>();
+    const allHome = homeSections.flatMap((s) => s.tracks);
+    for (const t of [
+      ...allHome,
+      ...favorites,
+      ...cachedTracks,
+      ...recentTracks,
+      ...searchResults,
+    ]) {
+      if (!map.has(t.videoId)) map.set(t.videoId, t);
+    }
+    return Array.from(map.values());
+  }, [homeSections, favorites, cachedTracks, recentTracks, searchResults]);
+
+  const quickTiles = useMemo(() => {
+    const pool = [...recentTracks, ...localTracksPool];
+    const seen = new Set<string>();
+    const out: Track[] = [];
+    for (const t of pool) {
+      if (seen.has(t.videoId)) continue;
+      seen.add(t.videoId);
+      out.push(t);
+      if (out.length >= 6) break;
+    }
+    return out;
+  }, [recentTracks, localTracksPool]);
+
+  const filteredHomeSections = useMemo(() => {
+    if (homeFilter === 'vn') {
+      return homeSections.filter(
+        (s) => s.id === 'vn-hot' || s.id === 'vpop-new' || s.id === 'chill'
+      );
+    }
+    if (homeFilter === 'intl') {
+      return homeSections.filter((s) => s.id === 'usuk' || s.id === 'kpop');
+    }
+    return homeSections;
+  }, [homeSections, homeFilter]);
+
+  const collectionCounts: Record<string, number> = useMemo(
+    () => ({
+      'for-you': recommendations.tracks.length,
+      liked: favorites.length,
+      offline: cachedTracks.length,
+      recent: recentTracks.length,
+      ...(Object.fromEntries(
+        Object.entries(playlistCache).map(([k, v]) => [k, v.length])
+      ) as Record<string, number>),
+    }),
+    [
+      recommendations.tracks.length,
+      favorites.length,
+      cachedTracks.length,
+      recentTracks.length,
+      playlistCache,
+    ]
+  );
+
+  const activeCollection = useMemo(() => {
+    if (activeView.kind !== 'collection') return null;
+    const meta =
+      COLLECTIONS.find((c) => c.id === activeView.id) || COLLECTIONS[0];
+    let tracks: Track[] = [];
+    if (meta.id === 'for-you') tracks = recommendations.tracks;
+    else if (meta.id === 'liked') tracks = favorites;
+    else if (meta.id === 'offline') tracks = cachedTracks;
+    else if (meta.id === 'recent') tracks = recentTracks;
+    else tracks = playlistCache[meta.id] || [];
+    return { meta, tracks };
+  }, [
+    activeView,
+    recommendations.tracks,
+    favorites,
+    cachedTracks,
+    recentTracks,
+    playlistCache,
+  ]);
+
+  return (
+    <div className="aw-app-shell">
+      <TitleBar
+        isHome={activeView.kind === 'home'}
+        canGoBack={navIndex > 0}
+        canGoForward={navIndex < navStack.length - 1}
+        onBack={() => setNavIndex((i) => Math.max(0, i - 1))}
+        onForward={() =>
+          setNavIndex((i) => Math.min(navStack.length - 1, i + 1))
+        }
+        onGoHome={() => navigateTo({ kind: 'home' })}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        onSearchSubmit={(q) => handleSearch(q, true)}
+        searchLoading={searchLoading}
+        onPlayTrack={(t, ctx) => playTrack(t, ctx)}
+        currentTrack={currentTrack}
+        isPlaying={isPlaying}
+        localTracksPool={localTracksPool}
+        apiBase={API_BASE}
+        immersiveLyrics={immersiveLyrics}
+        onToggleImmersiveLyrics={() => setImmersiveLyrics((v) => !v)}
+      />
+
+      <div
+        className={`aw-workspace ${
+          !rightPanelMode ? 'aw-workspace--no-right' : ''
+        }`}
+      >
+        <Sidebar
+          collections={COLLECTIONS}
+          counts={collectionCounts}
+          activeView={activeView}
+          playingCollectionId={playingCollectionId}
+          isPlaying={isPlaying}
+          onOpenCollection={(id) => navigateTo({ kind: 'collection', id })}
+        />
+
+        <main className={styles.mainPanel}>
+          <div ref={scrollAreaRef} className={styles.scrollArea}>
+            {/* ================= HOME VIEW (Spotify Desktop) ================= */}
+            {activeView.kind === 'home' && (
+              <>
+                <div
+                  className={styles.homeGradient}
+                  style={{
+                    background: `linear-gradient(180deg, rgba(${dynRgb}, 0.55) 0%, rgba(18, 18, 18, 0) 100%)`,
+                  }}
+                />
+                <div className={styles.homeContent}>
+                  {errorMsg && (
+                    <div className={styles.errorBanner}>{errorMsg}</div>
+                  )}
+
+                  <div className={styles.filterBar}>
+                    <button
+                      type="button"
+                      className={`${styles.filterChip} ${
+                        homeFilter === 'all' ? styles.filterChipActive : ''
+                      }`}
+                      onClick={() => setHomeFilter('all')}
+                    >
+                      Tất cả
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.filterChip} ${
+                        homeFilter === 'vn' ? styles.filterChipActive : ''
+                      }`}
+                      onClick={() => setHomeFilter('vn')}
+                    >
+                      Nhạc Việt
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.filterChip} ${
+                        homeFilter === 'intl' ? styles.filterChipActive : ''
+                      }`}
+                      onClick={() => setHomeFilter('intl')}
+                    >
+                      Quốc tế
+                    </button>
+                  </div>
+
+                  <h1 className={styles.greeting}>{greeting()}</h1>
+
+                  {/* Signature Spotify 6-Tile Quick Access Grid */}
+                  {quickTiles.length > 0 && (
+                    <div className={styles.quickGrid}>
+                      {quickTiles.map((t) => {
+                        const active = currentTrack?.videoId === t.videoId;
+                        return (
+                          <div
+                            key={t.videoId}
+                            role="button"
+                            tabIndex={0}
+                            className={styles.quickTile}
+                            onMouseEnter={() => prewarmTracks(t)}
+                            onClick={() => playTrack(t, quickTiles)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') playTrack(t, quickTiles);
+                            }}
+                          >
+                            <img
+                              src={t.coverUrl}
+                              alt={t.title}
+                              className={styles.quickArt}
+                            />
+                            <span className={styles.quickTitle}>{t.title}</span>
+                            <span
+                              className={`${styles.quickPlay} ${
+                                active && isPlaying
+                                  ? styles.quickPlayVisible
+                                  : ''
+                              }`}
+                            >
+                              {active && isPlaying ? (
+                                <Pause size={17} fill="currentColor" />
+                              ) : (
+                                <Play
+                                  size={17}
+                                  fill="currentColor"
+                                  style={{ marginLeft: 2 }}
+                                />
+                              )}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Personalized "Dành riêng cho bạn • Hợp Gu" Spotlight */}
+                  {recommendations.tracks.length > 0 && (
+                    <section className={styles.tasteBanner}>
+                      <div className={styles.tasteTop}>
+                        <div className={styles.tasteLeft}>
+                          <h2 className={styles.shelfTitle}>
+                            <Sparkles
+                              size={19}
+                              style={{
+                                color: 'var(--color-accent-primary)',
+                                marginRight: 8,
+                                verticalAlign: '-3px',
+                              }}
+                            />
+                            Đề xuất Hợp Gu Của Bạn
+                          </h2>
+                          {recommendations.topArtists.length > 0 && (
+                            <div className={styles.tasteChips}>
+                              <span
+                                style={{
+                                  fontSize: 12,
+                                  color: 'var(--color-text-secondary)',
+                                }}
+                              >
+                                Gu của bạn:
+                              </span>
+                              {recommendations.topArtists.map((art) => (
+                                <span key={art} className={styles.tasteChip}>
+                                  {art}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className={styles.tasteActions}>
+                          <button
+                            type="button"
+                            className={styles.tasteRefreshBtn}
+                            onClick={refreshRecommendations}
+                            disabled={recsLoading}
+                          >
+                            <RefreshCw
+                              size={13}
+                              className={recsLoading ? 'aw-spin' : ''}
+                            />
+                            Làm mới gu
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.tasteRadioBtn}
+                            onClick={() =>
+                              playTrack(
+                                recommendations.tracks[0],
+                                recommendations.tracks,
+                                'for-you'
+                              )
+                            }
+                          >
+                            <Play size={15} fill="currentColor" />
+                            Phát Đài Hợp Gu
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className={styles.cardGrid}>
+                        {recommendations.tracks.slice(0, 6).map((track) => (
+                          <TrackCard
+                            key={track.videoId}
+                            track={track}
+                            isCurrent={
+                              currentTrack?.videoId === track.videoId
+                            }
+                            isPlaying={isPlaying}
+                            onPlay={(t) =>
+                              playTrack(t, recommendations.tracks, 'for-you')
+                            }
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Multi-shelf horizontal sections */}
+                  {homeLoading && homeSections.length === 0 ? (
+                    <div className={styles.cardGrid}>
+                      {Array.from({ length: 6 }).map((_, i) => (
+                        <div
+                          key={i}
+                          className="aw-skeleton"
+                          style={{ height: 220, borderRadius: 8 }}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    filteredHomeSections.map((sec) => (
+                      <section key={sec.id} className={styles.shelf}>
+                        <div className={styles.shelfHeader}>
+                          <h2 className={styles.shelfTitle}>{sec.title}</h2>
+                          {sec.subtitle && (
+                            <span className={styles.shelfSub}>
+                              {sec.subtitle}
+                            </span>
+                          )}
+                        </div>
+                        <div className={styles.cardGrid}>
+                          {sec.tracks.slice(0, 6).map((track) => (
+                            <TrackCard
+                              key={track.videoId}
+                              track={track}
+                              isCurrent={
+                                currentTrack?.videoId === track.videoId
+                              }
+                              isPlaying={isPlaying}
+                              onPlay={(t) => playTrack(t, sec.tracks)}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* ================= COLLECTION / PLAYLIST VIEW ================= */}
+            {activeView.kind === 'collection' && activeCollection && (
+              <div className="aw-fade-in">
+                <header
+                  className={styles.collectionHero}
+                  style={{
+                    background: `linear-gradient(180deg, rgba(${hexToRgbTuple(
+                      activeCollection.meta.gradient[0]
+                    )}, 0.85) 0%, rgba(${hexToRgbTuple(
+                      activeCollection.meta.gradient[0]
+                    )}, 0.28) 100%)`,
+                  }}
+                >
+                  <CoverTile
+                    meta={activeCollection.meta}
+                    size={192}
+                    radius={6}
+                    style={{ boxShadow: '0 8px 48px rgba(0,0,0,0.55)' }}
+                  />
+                  <div className={styles.collectionMeta}>
+                    <span className={styles.eyebrow}>
+                      {activeCollection.meta.kindLabel}
+                    </span>
+                    <h1 className={styles.collectionTitle}>
+                      {activeCollection.meta.title}
+                    </h1>
+                    <p className={styles.collectionDesc}>
+                      {activeCollection.meta.description}
+                    </p>
+                    <span className={styles.collectionStats}>
+                      AuraWave • {activeCollection.tracks.length} bài hát
+                      {activeCollection.tracks.length > 0
+                        ? `, ${totalDurationLabel(activeCollection.tracks)}`
+                        : ''}
+                    </span>
+                  </div>
+                </header>
+
+                <div className={styles.collectionBody}>
+                  <div className={styles.actionRow}>
+                    <button
+                      type="button"
+                      className="aw-play-fab"
+                      disabled={activeCollection.tracks.length === 0}
+                      onClick={() => {
+                        if (!activeCollection.tracks.length) return;
+                        if (
+                          playingCollectionId === activeCollection.meta.id &&
+                          currentTrack
+                        ) {
+                          handleTogglePlay();
+                        } else {
+                          playTrack(
+                            activeCollection.tracks[0],
+                            activeCollection.tracks,
+                            activeCollection.meta.id
+                          );
+                        }
+                      }}
+                      title="Phát danh sách này"
+                    >
+                      {playingCollectionId === activeCollection.meta.id &&
+                      isPlaying ? (
+                        <Pause size={24} fill="currentColor" />
+                      ) : (
+                        <Play
+                          size={24}
+                          fill="currentColor"
+                          style={{ marginLeft: 2 }}
+                        />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`aw-icon-btn ${
+                        shuffle ? 'aw-icon-btn--active' : ''
+                      }`}
+                      style={{ width: 40, height: 40 }}
+                      onClick={() => setShuffle((s) => !s)}
+                      title="Phát trộn bài"
+                    >
+                      <Shuffle size={22} />
+                    </button>
+                  </div>
+
+                  {playlistLoadingId === activeCollection.meta.id ? (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      {Array.from({ length: 6 }).map((_, i) => (
+                        <div
+                          key={i}
+                          className="aw-skeleton"
+                          style={{ height: 54 }}
+                        />
+                      ))}
+                    </div>
+                  ) : activeCollection.tracks.length === 0 ? (
+                    <p style={{ color: 'var(--color-text-secondary)' }}>
+                      Danh sách này hiện chưa có bài hát nào. Hãy khám phá và
+                      thêm bài hát bạn yêu thích!
+                    </p>
+                  ) : (
+                    <>
+                      <div className={styles.tableHeader}>
+                        <span style={{ textAlign: 'center' }}>#</span>
+                        <span>Tiêu đề</span>
+                        <span>Album</span>
+                        <span />
+                        <span
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'flex-end',
+                          }}
+                        >
+                          <Clock3 size={15} />
+                        </span>
+                      </div>
+
+                      <div className={styles.trackList}>
+                        {activeCollection.tracks.map((track, idx) => (
+                          <TrackRow
+                            key={track.videoId}
+                            index={idx}
+                            track={track}
+                            isCurrent={
+                              currentTrack?.videoId === track.videoId
+                            }
+                            isPlaying={isPlaying}
+                            isLiked={favoriteIds.has(track.videoId)}
+                            isCached={cachedIds.has(track.videoId)}
+                            onPlay={(t) =>
+                              playTrack(
+                                t,
+                                activeCollection.tracks,
+                                activeCollection.meta.id
+                              )
+                            }
+                            onToggleLike={handleToggleLike}
+                          />
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* ================= SEARCH VIEW (Spotify Top Result + Browse) ================= */}
+            {activeView.kind === 'search' && (
+              <div className={styles.homeContent}>
+                {!searchQuery.trim() ? (
+                  <section className={styles.shelf}>
+                    <h2 className={styles.shelfTitle}>Duyệt tìm tất cả</h2>
+                    <div className={styles.browseGrid}>
+                      {BROWSE_CATEGORIES.map((cat) => (
+                        <button
+                          key={cat.title}
+                          type="button"
+                          className={styles.browseCard}
+                          style={{ backgroundColor: cat.bg }}
+                          onClick={() => handleSearch(cat.query, true)}
+                        >
+                          {cat.title}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                ) : searchResults.length > 0 ? (
+                  <>
+                    <div className={styles.searchTopSplit}>
+                      <div className={styles.shelf}>
+                        <h2 className={styles.shelfTitle}>Kết quả hàng đầu</h2>
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          className={styles.topResultCard}
+                          onClick={() =>
+                            playTrack(searchResults[0], searchResults)
+                          }
+                        >
+                          <img
+                            src={searchResults[0].coverUrl}
+                            alt={searchResults[0].title}
+                            className={styles.topResultCover}
+                          />
+                          <div>
+                            <div
+                              className={`${styles.topResultTitle} aw-ellipsis`}
+                            >
+                              {searchResults[0].title}
+                            </div>
+                            <div className={styles.topResultArtist}>
+                              <span className={styles.typePill}>Bài hát</span>
+                              <span>{searchResults[0].artist}</span>
+                            </div>
+                          </div>
+                          <span
+                            className={`aw-play-fab ${styles.topResultPlay}`}
+                          >
+                            {currentTrack?.videoId ===
+                              searchResults[0].videoId && isPlaying ? (
+                              <Pause size={22} fill="currentColor" />
+                            ) : (
+                              <Play
+                                size={22}
+                                fill="currentColor"
+                                style={{ marginLeft: 2 }}
+                              />
+                            )}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className={styles.shelf}>
+                        <h2 className={styles.shelfTitle}>Bài hát</h2>
+                        <div className={styles.trackList}>
+                          {searchResults.slice(0, 4).map((t, idx) => (
+                            <TrackRow
+                              key={t.videoId}
+                              index={idx}
+                              track={t}
+                              isCurrent={currentTrack?.videoId === t.videoId}
+                              isPlaying={isPlaying}
+                              isLiked={favoriteIds.has(t.videoId)}
+                              isCached={cachedIds.has(t.videoId)}
+                              onPlay={(tr) => playTrack(tr, searchResults)}
+                              onToggleLike={handleToggleLike}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {searchResults.length > 4 && (
+                      <section className={styles.shelf}>
+                        <h2 className={styles.shelfTitle}>
+                          Tất cả kết quả phù hợp
+                        </h2>
+                        <div className={styles.trackList}>
+                          {searchResults.slice(4).map((t, idx) => (
+                            <TrackRow
+                              key={t.videoId}
+                              index={idx + 4}
+                              track={t}
+                              isCurrent={currentTrack?.videoId === t.videoId}
+                              isPlaying={isPlaying}
+                              isLiked={favoriteIds.has(t.videoId)}
+                              isCached={cachedIds.has(t.videoId)}
+                              onPlay={(tr) => playTrack(tr, searchResults)}
+                              onToggleLike={handleToggleLike}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    )}
+                  </>
+                ) : (
+                  <p style={{ color: 'var(--color-text-secondary)' }}>
+                    {searchLoading
+                      ? 'Đang tìm bài hát từ YouTube Music...'
+                      : `Không tìm thấy kết quả cho "${searchQuery}".`}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </main>
+
+        {rightPanelMode && (
+          <LyricsPanel
+            mode={rightPanelMode}
+            onModeChange={setRightPanelMode}
+            currentTrack={currentTrack}
+            currentTime={currentTime}
+            lyricOffsetSec={currentLyricOffset}
+            onAdjustOffset={handleAdjustLyricOffset}
+            dynRgb={dynRgb}
+            isLiked={
+              currentTrack ? favoriteIds.has(currentTrack.videoId) : false
+            }
+            onToggleLike={() =>
+              currentTrack && handleToggleLike(currentTrack)
+            }
+            lyrics={lyrics}
+            lyricsLoading={lyricsLoading}
+            queue={queue}
+            onPlayTrack={(t) => playTrack(t, queue)}
+            onOpenImmersiveLyrics={() => setImmersiveLyrics(true)}
+            onSeekTo={(sec) =>
+              handleSeek(Math.max(0, sec - currentLyricOffset))
+            }
+          />
+        )}
+      </div>
+
+      <PlayerBar
+        currentTrack={currentTrack}
+        isPlaying={isPlaying}
+        isBuffering={isBuffering}
+        currentTime={currentTime}
+        duration={duration}
+        volume={volume}
+        isMuted={isMuted}
+        shuffle={shuffle}
+        repeatMode={repeatMode}
+        isLiked={currentTrack ? favoriteIds.has(currentTrack.videoId) : false}
+        rightPanelMode={rightPanelMode}
+        immersiveLyrics={immersiveLyrics}
+        onTogglePlay={handleTogglePlay}
+        onPrev={handlePrev}
+        onNext={handleNext}
+        onSeek={handleSeek}
+        onVolumeChange={(v) => {
+          setIsMuted(false);
+          setVolume(v);
+        }}
+        onToggleMute={() => setIsMuted((m) => !m)}
+        onToggleShuffle={() => setShuffle((s) => !s)}
+        onCycleRepeat={() =>
+          setRepeatMode((m) =>
+            m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'
+          )
+        }
+        onToggleLike={() => currentTrack && handleToggleLike(currentTrack)}
+        onToggleRightMode={(m) =>
+          setRightPanelMode((cur) => (cur === m ? null : m))
+        }
+        onToggleImmersiveLyrics={() => setImmersiveLyrics((v) => !v)}
+      />
+
+      {immersiveLyrics && (
+        <ImmersiveLyrics
+          track={currentTrack}
+          isPlaying={isPlaying}
+          currentTime={currentTime}
+          lyricOffsetSec={currentLyricOffset}
+          onAdjustOffset={handleAdjustLyricOffset}
+          duration={duration}
+          lyrics={lyrics}
+          onTogglePlay={handleTogglePlay}
+          onPrev={handlePrev}
+          onNext={handleNext}
+          onSeek={(sec) => handleSeek(Math.max(0, sec - currentLyricOffset))}
+          onClose={() => setImmersiveLyrics(false)}
+        />
+      )}
+
+      {toastMsg && <div className="aw-toast">{toastMsg}</div>}
+
+      <audio
+        ref={audioRef}
+        preload="auto"
+        onPlay={() => {
+          setIsPlaying(true);
+          setIsBuffering(false);
+        }}
+        onPause={() => setIsPlaying(false)}
+        onWaiting={() => setIsBuffering(true)}
+        onPlaying={() => setIsBuffering(false)}
+        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onLoadedMetadata={(e) => {
+          if (
+            Number.isFinite(e.currentTarget.duration) &&
+            e.currentTarget.duration > 0
+          ) {
+            setDuration(e.currentTarget.duration);
+          }
+          setIsBuffering(false);
+        }}
+        onEnded={() => {
+          if (repeatMode === 'one' && audioRef.current) {
+            audioRef.current.currentTime = 0;
+            audioRef.current.play().catch(() => {});
+            return;
+          }
+          // Auto-Radio: when reaching end of queue with repeat off, continue with personalized Hợp Gu tracks!
+          if (
+            repeatMode === 'off' &&
+            currentTrack &&
+            queue.length > 0 &&
+            queue[queue.length - 1].videoId === currentTrack.videoId &&
+            recommendations.tracks.length > 0
+          ) {
+            const nextRec =
+              recommendations.tracks.find(
+                (t) => t.videoId !== currentTrack.videoId
+              ) || recommendations.tracks[0];
+            if (nextRec) {
+              showToast('Đang phát tiếp Đài Phát Hợp Gu của bạn');
+              playTrack(nextRec, recommendations.tracks, 'for-you');
+              refreshRecommendations();
+              return;
+            }
+          }
+          handleNext();
+        }}
+      />
+    </div>
+  );
+};
