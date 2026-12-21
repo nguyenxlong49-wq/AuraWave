@@ -187,10 +187,21 @@ async fn owasp_masvs_guard(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
-    headers.insert(
-        header::HeaderName::from_static("cross-origin-resource-policy"),
-        HeaderValue::from_static("same-site"),
-    );
+    // Electron loads UI from `file://` while streaming media from `http://127.0.0.1:47831`.
+    // Setting `same-site` causes Chromium ORB/CORP to block `<audio>` (`no-cors` cross-scheme)
+    // with `MEDIA_ELEMENT_ERROR: Format error`. Authenticated media endpoints (already protected
+    // by our 256-bit constant-time `awt` session token) must send `cross-origin`.
+    if path.starts_with("/api/stream/") || path == "/api/img" {
+        headers.insert(
+            header::HeaderName::from_static("cross-origin-resource-policy"),
+            HeaderValue::from_static("cross-origin"),
+        );
+    } else {
+        headers.insert(
+            header::HeaderName::from_static("cross-origin-resource-policy"),
+            HeaderValue::from_static("same-origin"),
+        );
+    }
 
     if path.starts_with("/api/vault")
         || path.starts_with("/api/taste")
@@ -788,6 +799,11 @@ async fn main() {
             header::CONTENT_TYPE,
             header::RANGE,
             header::HeaderName::from_static("x-aurawave-token"),
+        ])
+        .expose_headers([
+            header::CONTENT_LENGTH,
+            header::CONTENT_RANGE,
+            header::ACCEPT_RANGES,
         ]);
 
     let app = Router::new()
