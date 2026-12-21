@@ -8,8 +8,6 @@ interface LyricsPanelProps {
   onModeChange: (mode: RightPanelMode) => void;
   currentTrack: Track | null;
   currentTime: number;
-  lyricOffsetSec: number;
-  onAdjustOffset: (delta: number, reset?: boolean) => void;
   dynRgb: string;
   isLiked: boolean;
   onToggleLike: () => void;
@@ -26,8 +24,6 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({
   onModeChange,
   currentTrack,
   currentTime,
-  lyricOffsetSec,
-  onAdjustOffset,
   dynRgb,
   isLiked,
   onToggleLike,
@@ -44,14 +40,13 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({
 
   const activeIdx = useMemo(() => {
     if (!lyrics?.synced || !lyrics.lines.length) return -1;
-    const effectiveTime = currentTime + lyricOffsetSec;
     let idx = 0;
     for (let i = 0; i < lyrics.lines.length; i++) {
-      if (effectiveTime + 0.2 >= lyrics.lines[i].timeSec) idx = i;
+      if (currentTime + 0.2 >= lyrics.lines[i].timeSec) idx = i;
       else break;
     }
     return idx;
-  }, [lyrics, currentTime, lyricOffsetSec]);
+  }, [lyrics, currentTime]);
 
   useEffect(() => {
     manualScrollUntilRef.current = 0;
@@ -163,61 +158,14 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({
               >
                 <div className={styles.cardHeader}>
                   <span className={styles.cardTitle}>Lời bài hát</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                    {lyrics?.synced && (
-                      <div
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 2,
-                          background: 'rgba(0,0,0,0.34)',
-                          borderRadius: 999,
-                          padding: '2px 5px',
-                          fontSize: 11,
-                          fontWeight: 700,
-                        }}
-                        title="Chỉnh nhanh/chậm lời bài hát (bấm số giữa để đặt lại 0s)"
-                      >
-                        <button
-                          type="button"
-                          style={{ padding: '1px 5px', color: '#fff' }}
-                          onClick={() => onAdjustOffset(-0.5)}
-                        >
-                          -0.5s
-                        </button>
-                        <button
-                          type="button"
-                          style={{
-                            padding: '1px 4px',
-                            color:
-                              lyricOffsetSec !== 0
-                                ? 'var(--color-accent-primary)'
-                                : 'rgba(255,255,255,0.7)',
-                          }}
-                          onClick={() => onAdjustOffset(0, true)}
-                        >
-                          {lyricOffsetSec > 0
-                            ? `+${lyricOffsetSec.toFixed(1)}s`
-                            : `${lyricOffsetSec.toFixed(1)}s`}
-                        </button>
-                        <button
-                          type="button"
-                          style={{ padding: '1px 5px', color: '#fff' }}
-                          onClick={() => onAdjustOffset(0.5)}
-                        >
-                          +0.5s
-                        </button>
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      className={styles.expandBtn}
-                      onClick={onOpenImmersiveLyrics}
-                    >
-                      <Maximize2 size={12} />
-                      Toàn màn hình
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className={styles.expandBtn}
+                    onClick={onOpenImmersiveLyrics}
+                  >
+                    <Maximize2 size={12} />
+                    Toàn màn hình
+                  </button>
                 </div>
 
                 {lyricsLoading ? (

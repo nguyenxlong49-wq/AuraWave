@@ -5,9 +5,14 @@ rust-backend/target/
 release/
 screenshots/
 
-# Personal Listening Data, Offline Audio Cache & Taste Profile (NEVER COMMIT)
+# Personal Listening Data, Encrypted MongoDB Vault, Keys & Offline Cache (NEVER COMMIT)
+vault/
 cache/
 bin/
+*.db
+*.polo
+*.dpapi
+*.asar
 taste_profile.json
 *taste_profile*.json
 *.m4a
@@ -18,6 +23,7 @@ taste_profile.json
 
 # Bundled Native Executables (rebuilt or auto-fetched during install:app)
 electron/*.exe
+electron/rust-integrity.json
 electron/audio-server.cjs
 server/bin/*.exe
 

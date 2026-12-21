@@ -1,3 +1,4 @@
+use crate::vault::EncryptedMongoVault;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -5,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{watch, Mutex, RwLock};
+use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,13 +126,23 @@ pub struct HomeCacheEntry {
     pub created_at: Instant,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UserVaultStatePayload {
+    pub favorites: Option<Vec<TrackMeta>>,
+    pub recent_tracks: Option<Vec<TrackMeta>>,
+    pub recent_searches: Option<Vec<String>>,
+}
+
 pub type DownloadWatchRx = watch::Receiver<Option<Result<PathBuf, String>>>;
 
 pub struct AppState {
     pub http: reqwest::Client,
+    pub vault: Arc<EncryptedMongoVault>,
+    pub session_token: Zeroizing<String>,
     pub cache_audio_dir: PathBuf,
-    pub cache_index_file: PathBuf,
-    pub taste_file: PathBuf,
+    pub legacy_cache_index_file: PathBuf,
+    pub legacy_taste_file: PathBuf,
     pub ytdlp_path: PathBuf,
     pub bundled_ytdlp: PathBuf,
 

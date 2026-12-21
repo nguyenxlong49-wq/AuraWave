@@ -63,6 +63,7 @@ declare global {
     aurawaveDesktop?: {
       isElectron: boolean;
       platform: string;
+      getAuthToken?: () => string;
       minimize: () => Promise<void>;
       toggleMaximize: () => Promise<boolean>;
       close: () => Promise<void>;

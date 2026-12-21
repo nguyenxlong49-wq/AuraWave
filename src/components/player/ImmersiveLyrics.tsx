@@ -15,8 +15,6 @@ interface ImmersiveLyricsProps {
   track: Track | null;
   isPlaying: boolean;
   currentTime: number;
-  lyricOffsetSec: number;
-  onAdjustOffset: (delta: number, reset?: boolean) => void;
   duration: number;
   lyrics: LyricsResponse | null;
   onTogglePlay: () => void;
@@ -30,8 +28,6 @@ export const ImmersiveLyrics: React.FC<ImmersiveLyricsProps> = ({
   track,
   isPlaying,
   currentTime,
-  lyricOffsetSec,
-  onAdjustOffset,
   duration,
   lyrics,
   onTogglePlay,
@@ -48,14 +44,13 @@ export const ImmersiveLyrics: React.FC<ImmersiveLyricsProps> = ({
 
   const activeIndex = useMemo(() => {
     if (!lyrics?.synced || !lyrics.lines.length) return -1;
-    const effectiveTime = currentTime + lyricOffsetSec;
     let idx = 0;
     for (let i = 0; i < lyrics.lines.length; i++) {
-      if (effectiveTime + 0.22 >= lyrics.lines[i].timeSec) idx = i;
+      if (currentTime + 0.22 >= lyrics.lines[i].timeSec) idx = i;
       else break;
     }
     return idx;
-  }, [lyrics, currentTime, lyricOffsetSec]);
+  }, [lyrics, currentTime]);
 
   const centerActiveLine = useCallback((smooth = true) => {
     const container = scrollContainerRef.current;
@@ -122,34 +117,6 @@ export const ImmersiveLyrics: React.FC<ImmersiveLyricsProps> = ({
       <div className={styles.bgTint} />
 
       <div className={styles.closeBar}>
-        {lyrics?.synced && (
-          <div
-            className={styles.closeBtn}
-            style={{ gap: 8, padding: '6px 12px' }}
-            title="Chỉnh lời chạy sớm (+) hoặc trễ (-) nửa giây"
-          >
-            <span style={{ opacity: 0.75, fontSize: 12 }}>Khớp lời:</span>
-            <button type="button" onClick={() => onAdjustOffset(-0.5)}>
-              -0.5s
-            </button>
-            <button
-              type="button"
-              style={{
-                color:
-                  lyricOffsetSec !== 0 ? 'var(--color-accent-primary)' : '#fff',
-                minWidth: 38,
-              }}
-              onClick={() => onAdjustOffset(0, true)}
-            >
-              {lyricOffsetSec > 0
-                ? `+${lyricOffsetSec.toFixed(1)}s`
-                : `${lyricOffsetSec.toFixed(1)}s`}
-            </button>
-            <button type="button" onClick={() => onAdjustOffset(0.5)}>
-              +0.5s
-            </button>
-          </div>
-        )}
         {isManualScroll && lyrics?.synced && (
           <button
             type="button"

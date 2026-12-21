@@ -1,5 +1,6 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell } = require('electron');
 const { spawn } = require('child_process');
+const crypto = require('crypto');
 const path = require('path');
 const net = require('net');
 const fs = require('fs');
@@ -7,9 +8,26 @@ const fs = require('fs');
 app.setAppUserModelId('com.aurawave.music');
 
 const isCaptureMode = process.argv.includes('--capture-screenshots');
+const isDevMode =
+  !app.isPackaged &&
+  (process.argv.includes('--dev') || process.env.AURAWAVE_DEV === '1');
+
+// OWASP MASVS-AUTH-1: Cryptographically random 256-bit per-launch session secret
+const SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 
 let mainWindow = null;
 let rustServerProc = null;
+
+function isTrustedSender(event) {
+  const url = (event.senderFrame && event.senderFrame.url) || '';
+  if (url.startsWith('file://')) return true;
+  if (isDevMode && url.startsWith('http://127.0.0.1:5173')) return true;
+  return false;
+}
+
+ipcMain.on('security:get-token', (event) => {
+  event.returnValue = isTrustedSender(event) ? SESSION_TOKEN : '';
+});
 
 function probeLocalPort(port) {
   return new Promise((resolve) => {
@@ -30,12 +48,57 @@ function probeLocalPort(port) {
   });
 }
 
+function resolveNativeBinaryPaths() {
+  // Packaged ASAR mode places native binaries in `resources/bin/`
+  const packagedBinDir = path.join(process.resourcesPath || '', 'bin');
+  const packagedRust = path.join(packagedBinDir, 'aurawave-server.exe');
+  const packagedYtdlp = path.join(packagedBinDir, 'yt-dlp.exe');
+
+  if (fs.existsSync(packagedRust)) {
+    return {
+      rustExe: packagedRust,
+      bundledYtdlp: packagedYtdlp,
+      workDir: packagedBinDir,
+    };
+  }
+
+  const devRoot = path.resolve(__dirname, '..');
+  return {
+    rustExe: path.join(__dirname, 'aurawave-server.exe'),
+    bundledYtdlp: path.join(devRoot, 'server', 'bin', 'yt-dlp.exe'),
+    workDir: devRoot,
+  };
+}
+
+/** OWASP MASVS-RESILIENCE-1 & 3: Verify SHA-256 integrity of native Rust engine before spawning */
+function verifyRustBinaryIntegrity(rustExePath) {
+  const integrityFile = path.join(__dirname, 'rust-integrity.json');
+  if (!fs.existsSync(integrityFile)) {
+    return !app.isPackaged;
+  }
+  try {
+    const meta = JSON.parse(fs.readFileSync(integrityFile, 'utf8'));
+    if (!meta || typeof meta.sha256 !== 'string' || meta.sha256.length !== 64) {
+      return false;
+    }
+    const actual = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(rustExePath))
+      .digest('hex');
+    return crypto.timingSafeEqual(
+      Buffer.from(actual, 'hex'),
+      Buffer.from(meta.sha256, 'hex')
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function ensureEmbeddedAudioServer() {
   let userDataDir = path.resolve(__dirname, '..');
   try {
     userDataDir = path.join(app.getPath('appData'), 'AuraWave');
     fs.mkdirSync(userDataDir, { recursive: true });
-    process.env.AURAWAVE_DATA_DIR = userDataDir;
   } catch {
     // ignore
   }
@@ -44,33 +107,42 @@ async function ensureEmbeddedAudioServer() {
     return;
   }
 
-  const rootDir = path.resolve(__dirname, '..');
-  const staticDir = path.join(rootDir, 'dist');
-  const rustExe = path.join(__dirname, 'aurawave-server.exe');
-
+  const { rustExe, bundledYtdlp, workDir } = resolveNativeBinaryPaths();
   if (fs.existsSync(rustExe)) {
+    if (!verifyRustBinaryIntegrity(rustExe)) {
+      console.error('[AuraWave-MASVS] Native binary integrity check failed! Refusing execution.');
+      app.quit();
+      return;
+    }
+
     try {
       rustServerProc = spawn(rustExe, [], {
-        cwd: rootDir,
+        cwd: workDir,
         windowsHide: true,
         stdio: 'ignore',
         env: {
-          ...process.env,
+          SystemRoot: process.env.SystemRoot || 'C:\\Windows',
+          WINDIR: process.env.WINDIR || 'C:\\Windows',
+          PATH: 'C:\\Windows\\System32;C:\\Windows',
+          USERPROFILE: process.env.USERPROFILE || '',
+          APPDATA: process.env.APPDATA || '',
+          LOCALAPPDATA: process.env.LOCALAPPDATA || '',
+          TEMP: process.env.TEMP || '',
+          TMP: process.env.TMP || '',
           AURAWAVE_PORT: '47831',
-          AURAWAVE_ROOT_DIR: rootDir,
+          AURAWAVE_SESSION_TOKEN: SESSION_TOKEN,
+          AURAWAVE_ROOT_DIR: workDir,
           AURAWAVE_DATA_DIR: userDataDir,
-          AURAWAVE_STATIC_DIR: staticDir,
+          AURAWAVE_BUNDLED_YTDLP: bundledYtdlp,
         },
       });
-      rustServerProc.on('error', (err) => {
-        console.error('[AuraWave] Rust backend spawn error:', err);
-      });
-    } catch (err) {
-      console.error('[AuraWave] Failed to start Rust audio backend:', err);
+      rustServerProc.on('error', () => {});
+    } catch {
+      // ignore
     }
   }
 
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 45; i++) {
     if (await probeLocalPort(47831)) return;
     await new Promise((r) => setTimeout(r, 60));
   }
@@ -100,33 +172,6 @@ async function runScreenshotCapture(win, outDir) {
   const shot1 = await win.webContents.capturePage();
   fs.writeFileSync(path.join(outDir, '01-home-spotify.png'), shot1.toPNG());
 
-  // Trigger Search view + 1-character / artist dropdown
-  await win.webContents.executeJavaScript(`
-    (async () => {
-      window.__awDebug?.openSearch('Sơn Tùng M-TP');
-      const input = document.querySelector('input[type="text"]');
-      if (input) {
-        input.focus();
-        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        nativeSetter.call(input, 's');
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-    })();
-  `);
-  await sleep(3200);
-  const shot2 = await win.webContents.capturePage();
-  fs.writeFileSync(path.join(outDir, '02-search-omnibox.png'), shot2.toPNG());
-
-  // Close dropdown & open curated Collection view (V-Pop Hits Tuyển Chọn)
-  await win.webContents.executeJavaScript(`
-    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    window.__awDebug?.openCollection('vpop-select');
-  `);
-  await sleep(3200);
-  const shot3 = await win.webContents.capturePage();
-  fs.writeFileSync(path.join(outDir, '03-playlist-collection.png'), shot3.toPNG());
-
-  // Open Apple Music Fullscreen Karaoke Lyrics view
   await win.webContents.executeJavaScript(`
     window.__awDebug?.setImmersive(true);
     true;
@@ -134,6 +179,16 @@ async function runScreenshotCapture(win, outDir) {
   await sleep(1600);
   const shot4 = await win.webContents.capturePage();
   fs.writeFileSync(path.join(outDir, '04-apple-music-lyrics.png'), shot4.toPNG());
+}
+
+function hardenElectronSession() {
+  // OWASP MASVS-PLATFORM-1: Deny all hardware/privacy permissions (camera, mic, geolocation, notifications)
+  const ses = session.defaultSession;
+  if (!ses) return;
+  ses.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(false);
+  });
+  ses.setPermissionCheckHandler(() => false);
 }
 
 function createWindow() {
@@ -152,17 +207,40 @@ function createWindow() {
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      // OWASP MASVS-PLATFORM & MASVS-RESILIENCE Electron Hardening:
+      sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      nodeIntegrationInWorker: false,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+      devTools: isDevMode,
     },
   });
+
+  // Block arbitrary top-level navigation / phishing redirects (MASVS-PLATFORM-2)
+  mainWindow.webContents.on('will-navigate', (event) => {
+    event.preventDefault();
+  });
+
+  // Block DevTools keyboard shortcuts in packaged production build (MASVS-RESILIENCE-4)
+  if (!isDevMode) {
+    mainWindow.webContents.on('before-input-event', (event, input) => {
+      const key = (input.key || '').toUpperCase();
+      if (
+        key === 'F12' ||
+        (input.control && input.shift && (key === 'I' || key === 'J' || key === 'C'))
+      ) {
+        event.preventDefault();
+      }
+    });
+  }
 
   const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173';
   const distIndex = path.join(__dirname, '..', 'dist', 'index.html');
 
-  const isDevMode =
-    process.argv.includes('--dev') || process.env.AURAWAVE_DEV === '1';
-  if (!app.isPackaged && isDevMode) {
+  if (isDevMode) {
     mainWindow.loadURL(devUrl);
   } else if (fs.existsSync(distIndex)) {
     mainWindow.loadFile(distIndex);
@@ -178,8 +256,8 @@ function createWindow() {
         process.argv[flagIdx + 1] || path.join(__dirname, '..', 'screenshots');
       try {
         await runScreenshotCapture(mainWindow, outDir);
-      } catch (err) {
-        console.error('[AuraWave] Capture error:', err);
+      } catch {
+        // ignore
       } finally {
         app.quit();
       }
@@ -194,18 +272,26 @@ function createWindow() {
     mainWindow.webContents.send('window:maximized', false);
   });
 
+  // Strict HTTPS-only external link validation (prevents file:// or javascript: RCE!)
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:') {
+        shell.openExternal(parsed.toString());
+      }
+    } catch {
+      // ignore invalid URL
+    }
     return { action: 'deny' };
   });
 }
 
-ipcMain.handle('window:minimize', () => {
-  if (mainWindow) mainWindow.minimize();
+ipcMain.handle('window:minimize', (event) => {
+  if (isTrustedSender(event) && mainWindow) mainWindow.minimize();
 });
 
-ipcMain.handle('window:toggle-maximize', () => {
-  if (!mainWindow) return false;
+ipcMain.handle('window:toggle-maximize', (event) => {
+  if (!isTrustedSender(event) || !mainWindow) return false;
   if (mainWindow.isMaximized()) {
     mainWindow.unmaximize();
     return false;
@@ -214,15 +300,17 @@ ipcMain.handle('window:toggle-maximize', () => {
   return true;
 });
 
-ipcMain.handle('window:close', () => {
-  if (mainWindow) mainWindow.close();
+ipcMain.handle('window:close', (event) => {
+  if (isTrustedSender(event) && mainWindow) mainWindow.close();
 });
 
-ipcMain.handle('window:is-maximized', () => {
+ipcMain.handle('window:is-maximized', (event) => {
+  if (!isTrustedSender(event)) return false;
   return mainWindow ? mainWindow.isMaximized() : false;
 });
 
 app.whenReady().then(async () => {
+  hardenElectronSession();
   await ensureEmbeddedAudioServer();
   createWindow();
 

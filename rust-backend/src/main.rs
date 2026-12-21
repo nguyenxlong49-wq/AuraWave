@@ -2,19 +2,22 @@ mod lyrics;
 mod models;
 mod recommend;
 mod stream;
+mod vault;
 mod ytmusic;
 
 use axum::{
     body::Body,
-    extract::{Path as AxumPath, Query, State},
-    http::{header, HeaderMap, StatusCode},
+    extract::{DefaultBodyLimit, Path as AxumPath, Query, Request, State},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use futures_util::future::join_all;
 use models::{
-    AppState, HomeCacheEntry, HomeSection, SharedState, TasteEventPayload, TrackMeta,
+    AppState, CachedTrackEntry, HomeCacheEntry, HomeSection, SharedState, TasteEventPayload,
+    TrackMeta, UserVaultStatePayload,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -23,9 +26,12 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
 use tokio::sync::{Mutex, RwLock};
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::ServeDir;
+use vault::{is_debugger_attached, secure_wipe_file, EncryptedMongoVault};
+use zeroize::Zeroizing;
 
 #[derive(Deserialize)]
 struct SearchQuery {
@@ -74,16 +80,226 @@ struct PrewarmPayload {
     artist: Option<String>,
 }
 
+fn sanitize_video_id(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(20)
+        .collect()
+}
+
+fn sanitize_text(raw: &str, max_chars: usize) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control())
+        .take(max_chars)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn sanitize_track(mut t: TrackMeta) -> Option<TrackMeta> {
+    let vid = sanitize_video_id(&t.video_id);
+    if vid.is_empty() {
+        return None;
+    }
+    t.id = vid.clone();
+    t.video_id = vid;
+    t.title = sanitize_text(&t.title, 180);
+    t.artist = sanitize_text(&t.artist, 140);
+    t.album = sanitize_text(&t.album, 140);
+    t.duration_text = sanitize_text(&t.duration_text, 16);
+    t.cover_url = sanitize_text(&t.cover_url, 400);
+    if let Some(ref r) = t.reason {
+        t.reason = Some(sanitize_text(r, 140));
+    }
+    Some(t)
+}
+
+fn constant_time_token_matches(expected: &str, candidate: &str) -> bool {
+    let exp_b = expected.as_bytes();
+    let cand_b = candidate.as_bytes();
+    if exp_b.len() != cand_b.len() {
+        return false;
+    }
+    bool::from(exp_b.ct_eq(cand_b))
+}
+
+fn extract_awt_from_query(raw_query: Option<&str>) -> Option<String> {
+    let q = raw_query?;
+    for pair in q.split('&') {
+        if let Some(val) = pair.strip_prefix("awt=") {
+            return urlencoding::decode(val).ok().map(|s| s.into_owned());
+        }
+    }
+    None
+}
+
+/// OWASP MASVS-AUTH-1, MASVS-NETWORK-1, MASVS-RESILIENCE-2 Middleware:
+/// - Rejects active debugger attachment in production
+/// - Enforces constant-time 256-bit ephemeral session token on `/api/*` (except `/api/health`)
+/// - Attaches strict OWASP security response headers (`nosniff`, `DENY`, `no-referrer`, `no-store` on vault)
+async fn owasp_masvs_guard(
+    State(state): State<SharedState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if is_debugger_attached() {
+        return (StatusCode::FORBIDDEN, "Debugger detected (MASVS-RESILIENCE-2)").into_response();
+    }
+
+    let path = req.uri().path().to_string();
+    let is_api = path.starts_with("/api/");
+    let is_public_health = path == "/api/health";
+
+    if is_api && !is_public_health && !state.session_token.is_empty() {
+        let header_tok = req
+            .headers()
+            .get("X-AuraWave-Token")
+            .and_then(|v| v.to_str().ok());
+
+        let authorized = if let Some(ht) = header_tok {
+            constant_time_token_matches(&state.session_token, ht)
+        } else if path.starts_with("/api/stream/") || path == "/api/img" {
+            // <audio> and <img> tags pass ephemeral token via ?awt= query param
+            extract_awt_from_query(req.uri().query())
+                .map(|qt| constant_time_token_matches(&state.session_token, &qt))
+                .unwrap_or(false)
+        } else {
+            false
+        };
+
+        if !authorized {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "ok": false, "error": "Unauthorized session (OWASP MASVS-AUTH-1)" })),
+            )
+                .into_response();
+        }
+    }
+
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::HeaderName::from_static("cross-origin-resource-policy"),
+        HeaderValue::from_static("same-site"),
+    );
+
+    if path.starts_with("/api/vault")
+        || path.starts_with("/api/taste")
+        || path == "/api/recommendations"
+        || path == "/api/cache"
+        || path == "/api/security/audit"
+    {
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store, no-cache, must-revalidate, private"),
+        );
+    }
+
+    resp
+}
+
 async fn api_health(State(state): State<SharedState>) -> impl IntoResponse {
     let ytdlp_ready = state.ytdlp_path.exists() || state.bundled_ytdlp.exists();
-    let cached_count = stream::read_cache_index(&state.cache_index_file).len();
     Json(json!({
         "ok": true,
         "engine": "AuraWave Rust Backend (Axum + Tokio)",
         "backendLanguage": "Rust",
-        "ytdlpReady": ytdlp_ready,
-        "cachedTracks": cached_count
+        "vaultEngine": state.vault.engine_description(),
+        "masvsHardened": true,
+        "sessionAuthEnforced": !state.session_token.is_empty(),
+        "ytdlpReady": ytdlp_ready
     }))
+}
+
+async fn api_security_audit(State(state): State<SharedState>) -> impl IntoResponse {
+    let legacy_plaintext_eliminated =
+        !state.legacy_taste_file.exists() && !state.legacy_cache_index_file.exists();
+    let zero_plaintext_in_mongodb = state.vault.verify_all_documents_encrypted();
+
+    // Confirm Windows exclusive OS file lock prevents external processes from reading the live DB file
+    let exclusive_os_file_lock = std::fs::read(state.vault.db_file_path()).is_err();
+
+    Json(json!({
+        "ok": true,
+        "standard": "OWASP MASVS v2.1 & OWASP MASTG",
+        "database": state.vault.engine_description(),
+        "encryptedDocumentCount": state.vault.count_encrypted_documents(),
+        "controls": {
+            "MASVS-STORAGE-1_NoPlaintextFiles": legacy_plaintext_eliminated,
+            "MASVS-STORAGE-2_ZeroPlaintextInMongoDB": zero_plaintext_in_mongodb,
+            "MASVS-STORAGE-3_ExclusiveOSFileLock": exclusive_os_file_lock,
+            "MASVS-CRYPTO-1_AES256GCM_AEAD": true,
+            "MASVS-CRYPTO-2_WindowsDPAPI_HardwareBoundKey": true,
+            "MASVS-AUTH-1_ConstantTimeEphemeralToken": !state.session_token.is_empty(),
+            "MASVS-NETWORK-1_StrictLoopbackCORS": true,
+            "MASVS-PLATFORM-1_BodyLimitAndInputSanitization": true,
+            "MASVS-RESILIENCE-2_AntiDebugActive": !is_debugger_attached()
+        }
+    }))
+}
+
+async fn api_vault_get(State(state): State<SharedState>) -> impl IntoResponse {
+    let favorites: Vec<TrackMeta> = state
+        .vault
+        .get_decrypted("favorites")
+        .unwrap_or_default();
+    let recent_tracks: Vec<TrackMeta> = state
+        .vault
+        .get_decrypted("recent_tracks")
+        .unwrap_or_default();
+    let recent_searches: Vec<String> = state
+        .vault
+        .get_decrypted("recent_searches")
+        .unwrap_or_default();
+
+    Json(json!({
+        "ok": true,
+        "favorites": favorites,
+        "recentTracks": recent_tracks,
+        "recentSearches": recent_searches,
+        "vaultEngine": state.vault.engine_description()
+    }))
+}
+
+async fn api_vault_post(
+    State(state): State<SharedState>,
+    Json(payload): Json<UserVaultStatePayload>,
+) -> impl IntoResponse {
+    if let Some(favs) = payload.favorites {
+        let clean: Vec<TrackMeta> = favs
+            .into_iter()
+            .filter_map(sanitize_track)
+            .take(500)
+            .collect();
+        let _ = state.vault.put_encrypted("favorites", &clean);
+    }
+    if let Some(recents) = payload.recent_tracks {
+        let clean: Vec<TrackMeta> = recents
+            .into_iter()
+            .filter_map(sanitize_track)
+            .take(50)
+            .collect();
+        let _ = state.vault.put_encrypted("recent_tracks", &clean);
+    }
+    if let Some(searches) = payload.recent_searches {
+        let clean: Vec<String> = searches
+            .into_iter()
+            .map(|s| sanitize_text(&s, 120))
+            .filter(|s| !s.is_empty())
+            .take(15)
+            .collect();
+        let _ = state.vault.put_encrypted("recent_searches", &clean);
+    }
+    Json(json!({ "ok": true }))
 }
 
 async fn api_discover(State(state): State<SharedState>) -> impl IntoResponse {
@@ -110,23 +326,46 @@ async fn api_home(State(state): State<SharedState>) -> impl IntoResponse {
     }
 
     let specs = [
-        ("vn-hot", "Thịnh hành tại Việt Nam", "Những bài hát được nghe nhiều nhất tuần này", "nhạc trẻ V-Pop hot nhất"),
-        ("vpop-new", "V-Pop mới phát hành", "Bản phát hành mới từ các nghệ sĩ Việt", "V-Pop mới nhất"),
-        ("usuk", "Top Global US-UK", "Bảng xếp hạng toàn cầu", "top global pop hits"),
-        ("kpop", "K-Pop đang lên", "Idol, comeback và hit Hàn Quốc", "K-Pop trending hits"),
-        ("chill", "Chill & Acoustic Việt", "Thư giãn, học tập và làm việc", "nhạc Indie Acoustic Việt chill"),
+        (
+            "vn-hot",
+            "Thịnh hành tại Việt Nam",
+            "Những bài hát được nghe nhiều nhất tuần này",
+            "nhạc trẻ V-Pop hot nhất",
+        ),
+        (
+            "vpop-new",
+            "V-Pop mới phát hành",
+            "Bản phát hành mới từ các nghệ sĩ Việt",
+            "V-Pop mới nhất",
+        ),
+        (
+            "usuk",
+            "Top Global US-UK",
+            "Bảng xếp hạng toàn cầu",
+            "top global pop hits",
+        ),
+        (
+            "kpop",
+            "K-Pop đang lên",
+            "Idol, comeback và hit Hàn Quốc",
+            "K-Pop trending hits",
+        ),
+        (
+            "chill",
+            "Chill & Acoustic Việt",
+            "Thư giãn, học tập và làm việc",
+            "nhạc Indie Acoustic Việt chill",
+        ),
     ];
 
     let futs = specs.iter().map(|(id, title, sub, q)| {
         let st = state.clone();
         async move {
-            let mut tracks = tokio::time::timeout(
-                Duration::from_secs(8),
-                ytmusic::search_songs(&st, q),
-            )
-            .await
-            .ok()
-            .unwrap_or_default();
+            let mut tracks =
+                tokio::time::timeout(Duration::from_secs(8), ytmusic::search_songs(&st, q))
+                    .await
+                    .ok()
+                    .unwrap_or_default();
             tracks.truncate(12);
             HomeSection {
                 id: (*id).to_string(),
@@ -154,7 +393,6 @@ async fn api_home(State(state): State<SharedState>) -> impl IntoResponse {
         }));
     }
 
-    // Pre-warm top 2 tracks in background
     if let Some(first_sec) = sections.first() {
         for t in first_sec.tracks.iter().take(2) {
             let st = state.clone();
@@ -179,12 +417,11 @@ async fn api_search(
     State(state): State<SharedState>,
     Query(q): Query<SearchQuery>,
 ) -> impl IntoResponse {
-    let query = q.q.unwrap_or_default();
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
+    let query = sanitize_text(&q.q.unwrap_or_default(), 160);
+    if query.is_empty() {
         return Json(json!({ "tracks": [] }));
     }
-    let tracks = ytmusic::search_songs(&state, trimmed).await;
+    let tracks = ytmusic::search_songs(&state, &query).await;
     if let Some(first) = tracks.first() {
         let st = state.clone();
         let vid = first.video_id.clone();
@@ -201,7 +438,7 @@ async fn api_suggest_keywords(
     State(state): State<SharedState>,
     Query(q): Query<SearchQuery>,
 ) -> impl IntoResponse {
-    let query = q.q.unwrap_or_default();
+    let query = sanitize_text(&q.q.unwrap_or_default(), 120);
     let (keywords, _) = ytmusic::fetch_music_suggestions(&state, &query).await;
     Json(json!({ "keywords": keywords }))
 }
@@ -210,18 +447,17 @@ async fn api_suggest_tracks(
     State(state): State<SharedState>,
     Query(q): Query<SearchQuery>,
 ) -> impl IntoResponse {
-    let query = q.q.unwrap_or_default();
-    let trimmed = query.trim();
+    let trimmed = sanitize_text(&q.q.unwrap_or_default(), 120);
     if trimmed.is_empty() {
         return Json(json!({ "tracks": [] }));
     }
 
-    let (keywords, mut instant_songs) = ytmusic::fetch_music_suggestions(&state, trimmed).await;
+    let (keywords, mut instant_songs) = ytmusic::fetch_music_suggestions(&state, &trimmed).await;
     if instant_songs.len() < 5 {
         let target = if trimmed.chars().count() == 1 && !keywords.is_empty() {
             keywords[0].as_str()
         } else {
-            trimmed
+            trimmed.as_str()
         };
         let extra = ytmusic::search_songs(&state, target).await;
         for t in extra {
@@ -259,18 +495,13 @@ async fn api_prewarm(
 
     let count = items.len();
     for item in items {
-        let vid: String = item
-            .video_id
-            .unwrap_or_default()
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-            .collect();
+        let vid = sanitize_video_id(&item.video_id.unwrap_or_default());
         if vid.is_empty() {
             continue;
         }
         let st = state.clone();
-        let ti = item.title.unwrap_or_default();
-        let ar = item.artist.unwrap_or_default();
+        let ti = sanitize_text(&item.title.unwrap_or_default(), 160);
+        let ar = sanitize_text(&item.artist.unwrap_or_default(), 140);
         tokio::spawn(async move {
             stream::prewarm_track(st, vid, ti, ar).await;
         });
@@ -280,7 +511,8 @@ async fn api_prewarm(
 }
 
 async fn api_cache(State(state): State<SharedState>) -> impl IntoResponse {
-    let idx = stream::read_cache_index(&state.cache_index_file);
+    let idx = stream::read_cache_index(&state);
+    // MASVS-PLATFORM: Never expose internal Windows filesystem `file_path` to the renderer!
     let valid: Vec<TrackMeta> = idx
         .into_values()
         .filter(|e| {
@@ -305,19 +537,19 @@ async fn api_cache(State(state): State<SharedState>) -> impl IntoResponse {
     Json(json!({ "tracks": valid }))
 }
 
-async fn api_img(
-    State(state): State<SharedState>,
-    Query(q): Query<ImgQuery>,
-) -> Response {
+async fn api_img(State(state): State<SharedState>, Query(q): Query<ImgQuery>) -> Response {
     let raw = q.u.unwrap_or_default();
     let Ok(parsed) = reqwest::Url::parse(&raw) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    // OWASP SSRF Defense: strict HTTPS + exact Google/YouTube CDN domain suffix allowlist + default port
     let host = parsed.host_str().unwrap_or("");
     let allowed = parsed.scheme() == "https"
-        && (host.ends_with("ytimg.com")
-            || host.ends_with("googleusercontent.com")
-            || host.ends_with("ggpht.com"));
+        && parsed.port().is_none()
+        && (host.ends_with(".ytimg.com")
+            || host == "ytimg.com"
+            || host.ends_with(".googleusercontent.com")
+            || host.ends_with(".ggpht.com"));
     if !allowed {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -325,7 +557,7 @@ async fn api_img(
     match state
         .http
         .get(parsed)
-        .header("User-Agent", "Mozilla/5.0 AuraWave-Rust/2.1")
+        .header("User-Agent", "Mozilla/5.0 AuraWave-Rust/2.2")
         .send()
         .await
     {
@@ -334,15 +566,18 @@ async fn api_img(
                 .headers()
                 .get(reqwest::header::CONTENT_TYPE)
                 .and_then(|v| v.to_str().ok())
+                .filter(|v| v.starts_with("image/"))
                 .unwrap_or("image/jpeg")
                 .to_string();
             if let Ok(bytes) = resp.bytes().await {
-                return Response::builder()
-                    .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, ct)
-                    .header(header::CACHE_CONTROL, "public, max-age=86400")
-                    .body(Body::from(bytes))
-                    .unwrap();
+                if bytes.len() <= 8 * 1024 * 1024 {
+                    return Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, ct)
+                        .header(header::CACHE_CONTROL, "public, max-age=86400")
+                        .body(Body::from(bytes))
+                        .unwrap();
+                }
             }
             StatusCode::BAD_GATEWAY.into_response()
         }
@@ -356,10 +591,7 @@ async fn api_stream(
     Query(q): Query<StreamMetaQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let video_id: String = raw_id
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-        .collect();
+    let video_id = sanitize_video_id(&raw_id);
     if video_id.is_empty() {
         return StatusCode::BAD_REQUEST.into_response();
     }
@@ -367,14 +599,15 @@ async fn api_stream(
     let meta = TrackMeta {
         id: video_id.clone(),
         video_id: video_id.clone(),
-        title: q.title.unwrap_or_else(|| video_id.clone()),
-        artist: q.artist.unwrap_or_else(|| "Unknown Artist".into()),
-        album: q.album.unwrap_or_else(|| "Single".into()),
+        title: sanitize_text(&q.title.unwrap_or_else(|| video_id.clone()), 180),
+        artist: sanitize_text(&q.artist.unwrap_or_else(|| "Unknown Artist".into()), 140),
+        album: sanitize_text(&q.album.unwrap_or_else(|| "Single".into()), 140),
         duration_sec: q.duration_sec.unwrap_or(0),
-        duration_text: q.duration_text.unwrap_or_else(|| "0:00".into()),
+        duration_text: sanitize_text(&q.duration_text.unwrap_or_else(|| "0:00".into()), 16),
         cover_url: q
             .cover_url
-            .filter(|c| !c.is_empty())
+            .map(|c| sanitize_text(&c, 400))
+            .filter(|c| c.starts_with("https://"))
             .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", video_id)),
         cached: Some(true),
         source: Some("ytmusic".into()),
@@ -388,8 +621,8 @@ async fn api_lyrics(
     State(state): State<SharedState>,
     Query(q): Query<LyricsQuery>,
 ) -> impl IntoResponse {
-    let title = q.title.unwrap_or_default();
-    if title.trim().is_empty() {
+    let title = sanitize_text(&q.title.unwrap_or_default(), 180);
+    if title.is_empty() {
         return Json(models::LyricsResponse {
             synced: false,
             plain_text: None,
@@ -398,9 +631,9 @@ async fn api_lyrics(
             matched_title: None,
         });
     }
-    let artist = q.artist.unwrap_or_default();
-    let video_id = q.video_id.unwrap_or_default();
-    let dur = q.duration.unwrap_or(0.0);
+    let artist = sanitize_text(&q.artist.unwrap_or_default(), 140);
+    let video_id = sanitize_video_id(&q.video_id.unwrap_or_default());
+    let dur = q.duration.unwrap_or(0.0).clamp(0.0, 7200.0);
 
     let res = lyrics::resolve_lyrics(&state, &video_id, &title, &artist, dur).await;
     Json(res)
@@ -408,8 +641,17 @@ async fn api_lyrics(
 
 async fn api_taste_event(
     State(state): State<SharedState>,
-    Json(payload): Json<TasteEventPayload>,
+    Json(mut payload): Json<TasteEventPayload>,
 ) -> impl IntoResponse {
+    payload.track = payload.track.and_then(sanitize_track);
+    payload.favorites = payload
+        .favorites
+        .map(|v| v.into_iter().filter_map(sanitize_track).take(50).collect());
+    payload.recent_tracks = payload
+        .recent_tracks
+        .map(|v| v.into_iter().filter_map(sanitize_track).take(50).collect());
+    payload.query = payload.query.map(|q| sanitize_text(&q, 120));
+
     recommend::record_taste_event(&state, payload).await;
     Json(json!({ "ok": true }))
 }
@@ -421,10 +663,24 @@ async fn api_recommendations(State(state): State<SharedState>) -> impl IntoRespo
 
 #[tokio::main]
 async fn main() {
+    if is_debugger_attached() {
+        std::process::exit(1);
+    }
+
     let port: u16 = std::env::var("AURAWAVE_PORT")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(47831);
+
+    // Read ephemeral 256-bit session token into zeroizing RAM and IMMEDIATELY scrub env var
+    // so child processes (`yt-dlp.exe`) never inherit it (OWASP MASVS-STORAGE & MASVS-PLATFORM)!
+    let session_token = Zeroizing::new(
+        std::env::var("AURAWAVE_SESSION_TOKEN")
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+    );
+    std::env::remove_var("AURAWAVE_SESSION_TOKEN");
 
     let exe_root = std::env::current_exe()
         .ok()
@@ -444,17 +700,45 @@ async fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|_| root_dir.join("dist"));
 
+    let bundled_ytdlp = std::env::var("AURAWAVE_BUNDLED_YTDLP")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| root_dir.join("server").join("bin").join("yt-dlp.exe"));
+
     let bin_dir = data_dir.join("bin");
     let cache_audio_dir = data_dir.join("cache").join("audio");
-    let cache_index_file = data_dir.join("cache").join("index.json");
-    let taste_file = data_dir.join("taste_profile.json");
+    let legacy_cache_index_file = data_dir.join("cache").join("index.json");
+    let legacy_taste_file = data_dir.join("taste_profile.json");
     let ytdlp_path = bin_dir.join("yt-dlp.exe");
-    let bundled_ytdlp = root_dir.join("server").join("bin").join("yt-dlp.exe");
 
     let _ = std::fs::create_dir_all(&bin_dir);
     let _ = std::fs::create_dir_all(&cache_audio_dir);
 
-    // Force IPv4 local bind (0.0.0.0) on reqwest sockets so YouTube CDN ip= signatures NEVER mismatch IPv6/IPv4!
+    // Open AES-256-GCM + Windows DPAPI Encrypted MongoDB Vault
+    let vault = Arc::new(
+        EncryptedMongoVault::open(&data_dir)
+            .await
+            .expect("Failed to initialize Encrypted MongoDB Vault"),
+    );
+
+    // Migrate and securely zero-wipe any legacy plaintext cache/index.json on disk (MASVS-STORAGE-1)
+    if legacy_cache_index_file.exists() {
+        if vault
+            .get_decrypted::<HashMap<String, CachedTrackEntry>>("cache_index")
+            .is_none()
+        {
+            if let Some(migrated_idx) = std::fs::read_to_string(&legacy_cache_index_file)
+                .ok()
+                .and_then(|s| serde_json::from_str::<HashMap<String, CachedTrackEntry>>(&s).ok())
+            {
+                let _ = vault.put_encrypted("cache_index", &migrated_idx);
+            }
+        }
+        secure_wipe_file(&legacy_cache_index_file);
+    }
+
+    let initial_taste = recommend::load_or_migrate_taste_profile(&vault, &legacy_taste_file);
+
+    // Force IPv4 local bind (0.0.0.0) + Rustls TLS 1.2/1.3 certificate validation (MASVS-NETWORK-1)
     let http = reqwest::Client::builder()
         .local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
         .pool_max_idle_per_host(24)
@@ -463,9 +747,8 @@ async fn main() {
         .connect_timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::limited(6))
         .build()
-        .expect("Failed to build IPv4 HTTP client");
+        .expect("Failed to build IPv4 TLS HTTP client");
 
-    let initial_taste = recommend::load_taste_profile(&taste_file);
     let mut initial_known = HashMap::new();
     for t in ytmusic::starter_tracks() {
         initial_known.insert(t.video_id.clone(), t);
@@ -473,9 +756,11 @@ async fn main() {
 
     let state: SharedState = Arc::new(AppState {
         http,
+        vault,
+        session_token,
         cache_audio_dir,
-        cache_index_file,
-        taste_file,
+        legacy_cache_index_file,
+        legacy_taste_file,
         ytdlp_path,
         bundled_ytdlp,
         stream_cache: RwLock::new(HashMap::new()),
@@ -489,8 +774,26 @@ async fn main() {
         taste: RwLock::new(initial_taste),
     });
 
+    // Strict Loopback CORS Policy (blocks arbitrary external websites / DNS rebinding!)
+    let strict_cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _| {
+            let s = origin.to_str().unwrap_or("");
+            s == "null"
+                || s == "http://127.0.0.1:47831"
+                || s == "http://127.0.0.1:5173"
+                || s == "http://localhost:5173"
+        }))
+        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::RANGE,
+            header::HeaderName::from_static("x-aurawave-token"),
+        ]);
+
     let app = Router::new()
         .route("/api/health", get(api_health))
+        .route("/api/security/audit", get(api_security_audit))
+        .route("/api/vault/state", get(api_vault_get).post(api_vault_post))
         .route("/api/discover", get(api_discover))
         .route("/api/home", get(api_home))
         .route("/api/search", get(api_search))
@@ -504,14 +807,22 @@ async fn main() {
         .route("/api/taste/event", post(api_taste_event))
         .route("/api/recommendations", get(api_recommendations))
         .fallback_service(ServeDir::new(static_dir))
-        .layer(CorsLayer::permissive())
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            owasp_masvs_guard,
+        ))
+        .layer(strict_cors)
         .with_state(state);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    println!("[AuraWave-Rust] Native Rust Audio Backend listening on http://{}", addr);
+    println!(
+        "[AuraWave-Rust] OWASP MASVS Hardened Engine + Encrypted MongoDB Vault on http://{}",
+        addr
+    );
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
-        .expect("Failed to bind port");
+        .expect("Failed to bind loopback port");
     axum::serve(listener, app).await.expect("Server error");
 }

@@ -11,10 +11,16 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { Track } from '../../types/music';
-import { prewarmTracks } from '../../lib/api';
+import {
+  apiFetch,
+  consumeAndScrubLegacyLocalStorage,
+  fetchVaultState,
+  prewarmTracks,
+  saveVaultState,
+} from '../../lib/api';
 import styles from './SearchInput.module.css';
 
-const RECENT_SEARCHES_KEY = 'aurawave_recent_searches_v1';
+const LEGACY_RECENT_SEARCHES_KEY = 'aurawave_recent_searches_v1';
 
 // Client-side memory caches so backspacing / retyping is 0ms instant
 const clientKwCache = new Map<string, string[]>();
@@ -70,14 +76,28 @@ export const SearchInput: React.FC<SearchInputProps> = ({
   const [suggestLoading, setSuggestLoading] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
 
-  const [recentSearches, setRecentSearches] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem(RECENT_SEARCHES_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const legacy = consumeAndScrubLegacyLocalStorage<string[]>(
+        LEGACY_RECENT_SEARCHES_KEY
+      );
+      const vault = await fetchVaultState();
+      if (cancelled) return;
+      if (legacy && legacy.length > 0 && vault.recentSearches.length === 0) {
+        const cleanLegacy = legacy.slice(0, 5);
+        setRecentSearches(cleanLegacy);
+        saveVaultState({ recentSearches: cleanLegacy });
+      } else {
+        setRecentSearches(vault.recentSearches.slice(0, 5));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const saveRecentSearch = useCallback((term: string) => {
     const clean = term.trim();
@@ -87,11 +107,7 @@ export const SearchInput: React.FC<SearchInputProps> = ({
         clean,
         ...prev.filter((item) => item.toLowerCase() !== clean.toLowerCase()),
       ].slice(0, 5);
-      try {
-        localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      saveVaultState({ recentSearches: next });
       return next;
     });
   }, []);
@@ -100,22 +116,14 @@ export const SearchInput: React.FC<SearchInputProps> = ({
     e.stopPropagation();
     setRecentSearches((prev) => {
       const next = prev.filter((item) => item !== term);
-      try {
-        localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      saveVaultState({ recentSearches: next });
       return next;
     });
   }, []);
 
   const clearAllRecent = useCallback(() => {
     setRecentSearches([]);
-    try {
-      localStorage.removeItem(RECENT_SEARCHES_KEY);
-    } catch {
-      // ignore
-    }
+    saveVaultState({ recentSearches: [] });
   }, []);
 
   // Global Ctrl+K shortcut & click-outside handler
@@ -192,8 +200,8 @@ export const SearchInput: React.FC<SearchInputProps> = ({
     const kwTimer = window.setTimeout(async () => {
       if (cachedKw) return;
       try {
-        const res = await fetch(
-          `${apiBase}/api/suggest-keywords?q=${encodeURIComponent(trimmed)}`,
+        const res = await apiFetch(
+          `/api/suggest-keywords?q=${encodeURIComponent(trimmed)}`,
           { signal: abortCtrl.signal }
         );
         if (!res.ok) return;
@@ -212,8 +220,8 @@ export const SearchInput: React.FC<SearchInputProps> = ({
     const trackTimer = window.setTimeout(async () => {
       if (cachedTr) return;
       try {
-        const res = await fetch(
-          `${apiBase}/api/suggest-tracks?q=${encodeURIComponent(trimmed)}`,
+        const res = await apiFetch(
+          `/api/suggest-tracks?q=${encodeURIComponent(trimmed)}`,
           { signal: abortCtrl.signal }
         );
         if (!res.ok) return;

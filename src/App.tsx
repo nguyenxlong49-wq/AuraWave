@@ -12,10 +12,12 @@ import {
 } from './types/music';
 import {
   API_BASE,
+  apiFetch,
+  consumeAndScrubLegacyLocalStorage,
+  fetchVaultState,
   greeting,
-  loadJSON,
   prewarmTracks,
-  saveJSON,
+  saveVaultState,
   sendTasteEvent,
   streamUrl,
   totalDurationLabel,
@@ -31,9 +33,9 @@ import { PlayerBar } from './components/player/PlayerBar';
 import { CoverTile } from './components/ui/CoverTile';
 import styles from './App.module.css';
 
-const FAVORITES_KEY = 'aurawave_favorites_v1';
-const RECENT_TRACKS_KEY = 'aurawave_recent_tracks_v1';
-const LYRIC_OFFSETS_KEY = 'aurawave_lyric_offsets_v1';
+const LEGACY_FAVORITES_KEY = 'aurawave_favorites_v1';
+const LEGACY_RECENT_TRACKS_KEY = 'aurawave_recent_tracks_v1';
+const LEGACY_LYRIC_OFFSETS_KEY = 'aurawave_lyric_offsets_v1';
 
 const COLLECTIONS: CollectionMeta[] = [
   {
@@ -185,15 +187,9 @@ export const App: React.FC = () => {
   const [playlistCache, setPlaylistCache] = useState<Record<string, Track[]>>({});
   const [playlistLoadingId, setPlaylistLoadingId] = useState<string | null>(null);
 
-  const [favorites, setFavorites] = useState<Track[]>(() =>
-    loadJSON<Track[]>(FAVORITES_KEY, [])
-  );
-  const [recentTracks, setRecentTracks] = useState<Track[]>(() =>
-    loadJSON<Track[]>(RECENT_TRACKS_KEY, [])
-  );
-  const [lyricOffsets, setLyricOffsets] = useState<Record<string, number>>(() =>
-    loadJSON<Record<string, number>>(LYRIC_OFFSETS_KEY, {})
-  );
+  const [favorites, setFavorites] = useState<Track[]>([]);
+  const [recentTracks, setRecentTracks] = useState<Track[]>([]);
+  const [vaultReady, setVaultReady] = useState(false);
   const [recommendations, setRecommendations] =
     useState<RecommendationsResponse>({
       topArtists: [],
@@ -229,14 +225,20 @@ export const App: React.FC = () => {
     [favorites]
   );
 
-  useEffect(() => saveJSON(FAVORITES_KEY, favorites), [favorites]);
-  useEffect(() => saveJSON(RECENT_TRACKS_KEY, recentTracks), [recentTracks]);
-  useEffect(() => saveJSON(LYRIC_OFFSETS_KEY, lyricOffsets), [lyricOffsets]);
+  useEffect(() => {
+    if (!vaultReady) return;
+    saveVaultState({ favorites });
+  }, [favorites, vaultReady]);
+
+  useEffect(() => {
+    if (!vaultReady) return;
+    saveVaultState({ recentTracks });
+  }, [recentTracks, vaultReady]);
 
   const refreshRecommendations = useCallback(async () => {
     setRecsLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/recommendations`);
+      const res = await apiFetch('/api/recommendations');
       if (!res.ok) return;
       const data = (await res.json()) as RecommendationsResponse;
       if (data && Array.isArray(data.tracks)) {
@@ -258,7 +260,7 @@ export const App: React.FC = () => {
 
   const refreshCacheList = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/cache`);
+      const res = await apiFetch('/api/cache');
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.tracks)) {
@@ -270,14 +272,48 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Load multi-shelf Home + fallback discover
+  // Load multi-shelf Home + encrypted MongoDB Vault state
   useEffect(() => {
     let cancelled = false;
     const init = async () => {
       setHomeLoading(true);
       try {
+        // Scrub obsolete plaintext localStorage keys & migrate once into encrypted MongoDB vault (MASVS-STORAGE-1)
+        consumeAndScrubLegacyLocalStorage(LEGACY_LYRIC_OFFSETS_KEY);
+        const legacyFavs =
+          consumeAndScrubLegacyLocalStorage<Track[]>(LEGACY_FAVORITES_KEY);
+        const legacyRecents =
+          consumeAndScrubLegacyLocalStorage<Track[]>(LEGACY_RECENT_TRACKS_KEY);
+
+        const vault = await fetchVaultState();
+        const resolvedFavs =
+          legacyFavs && legacyFavs.length > 0 && vault.favorites.length === 0
+            ? legacyFavs
+            : vault.favorites;
+        const resolvedRecents =
+          legacyRecents &&
+          legacyRecents.length > 0 &&
+          vault.recentTracks.length === 0
+            ? legacyRecents
+            : vault.recentTracks;
+
+        if (!cancelled) {
+          setFavorites(resolvedFavs);
+          setRecentTracks(resolvedRecents);
+          setVaultReady(true);
+          if (
+            (legacyFavs && legacyFavs.length > 0) ||
+            (legacyRecents && legacyRecents.length > 0)
+          ) {
+            saveVaultState({
+              favorites: resolvedFavs,
+              recentTracks: resolvedRecents,
+            });
+          }
+        }
+
         // Fast initial starter/discover so player has a track ready within 200ms
-        fetch(`${API_BASE}/api/discover`)
+        apiFetch('/api/discover')
           .then((r) => (r.ok ? r.json() : null))
           .then((d) => {
             if (!cancelled && Array.isArray(d?.tracks) && d.tracks.length > 0) {
@@ -287,15 +323,15 @@ export const App: React.FC = () => {
           })
           .catch(() => {});
 
-        // Sync existing user taste profile & load personalized "Hợp Gu" tracks
+        // Sync user taste profile & load personalized "Hợp Gu" tracks
         sendTasteEvent({
           eventType: 'sync',
-          favorites: loadJSON<Track[]>(FAVORITES_KEY, []),
-          recentTracks: loadJSON<Track[]>(RECENT_TRACKS_KEY, []),
+          favorites: resolvedFavs,
+          recentTracks: resolvedRecents,
         });
         refreshRecommendations();
 
-        const res = await fetch(`${API_BASE}/api/home`);
+        const res = await apiFetch('/api/home');
         if (res.ok) {
           const data = await res.json();
           if (!cancelled && Array.isArray(data.sections)) {
@@ -338,7 +374,7 @@ export const App: React.FC = () => {
       duration: String(Math.round(duration || currentTrack.durationSec || 0)),
     });
 
-    fetch(`${API_BASE}/api/lyrics?${params.toString()}`)
+    apiFetch(`/api/lyrics?${params.toString()}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data: LyricsResponse | null) => {
         if (!cancelled && data) setLyrics(data);
@@ -361,7 +397,7 @@ export const App: React.FC = () => {
 
     let cancelled = false;
     setPlaylistLoadingId(meta.id);
-    fetch(`${API_BASE}/api/search?q=${encodeURIComponent(meta.query)}`)
+    apiFetch(`/api/search?q=${encodeURIComponent(meta.query)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!cancelled && Array.isArray(data?.tracks)) {
@@ -392,8 +428,8 @@ export const App: React.FC = () => {
       setErrorMsg(null);
       const seq = ++searchSeqRef.current;
       try {
-        const res = await fetch(
-          `${API_BASE}/api/search?q=${encodeURIComponent(trimmed)}`
+        const res = await apiFetch(
+          `/api/search?q=${encodeURIComponent(trimmed)}`
         );
         if (!res.ok) throw new Error('Search failed');
         const data = await res.json();
@@ -548,30 +584,12 @@ export const App: React.FC = () => {
           return prev.filter((t) => t.videoId !== track.videoId);
         }
         sendTasteEvent({ eventType: 'like', track });
-        showToast('Đã thêm vào Bài hát đã thích • Đã cập nhật Gu âm nhạc');
+        showToast('Đã thêm vào Bài hát đã thích • Đã lưu mã hóa vào Vault');
         window.setTimeout(refreshRecommendations, 600);
         return [track, ...prev];
       });
     },
     [showToast, refreshRecommendations]
-  );
-
-  const currentLyricOffset = currentTrack
-    ? lyricOffsets[currentTrack.videoId] || 0
-    : 0;
-
-  const handleAdjustLyricOffset = useCallback(
-    (delta: number, reset = false) => {
-      if (!currentTrack) return;
-      setLyricOffsets((prev) => {
-        const cur = prev[currentTrack.videoId] || 0;
-        const nextVal = reset
-          ? 0
-          : Math.round((cur + delta) * 10) / 10;
-        return { ...prev, [currentTrack.videoId]: nextVal };
-      });
-    },
-    [currentTrack]
   );
 
   // Global Spacebar play/pause when not focused in an input
@@ -1253,8 +1271,6 @@ export const App: React.FC = () => {
             onModeChange={setRightPanelMode}
             currentTrack={currentTrack}
             currentTime={currentTime}
-            lyricOffsetSec={currentLyricOffset}
-            onAdjustOffset={handleAdjustLyricOffset}
             dynRgb={dynRgb}
             isLiked={
               currentTrack ? favoriteIds.has(currentTrack.videoId) : false
@@ -1267,9 +1283,7 @@ export const App: React.FC = () => {
             queue={queue}
             onPlayTrack={(t) => playTrack(t, queue)}
             onOpenImmersiveLyrics={() => setImmersiveLyrics(true)}
-            onSeekTo={(sec) =>
-              handleSeek(Math.max(0, sec - currentLyricOffset))
-            }
+            onSeekTo={handleSeek}
           />
         )}
       </div>
@@ -1314,14 +1328,12 @@ export const App: React.FC = () => {
           track={currentTrack}
           isPlaying={isPlaying}
           currentTime={currentTime}
-          lyricOffsetSec={currentLyricOffset}
-          onAdjustOffset={handleAdjustLyricOffset}
           duration={duration}
           lyrics={lyrics}
           onTogglePlay={handleTogglePlay}
           onPrev={handlePrev}
           onNext={handleNext}
-          onSeek={(sec) => handleSeek(Math.max(0, sec - currentLyricOffset))}
+          onSeek={handleSeek}
           onClose={() => setImmersiveLyrics(false)}
         />
       )}

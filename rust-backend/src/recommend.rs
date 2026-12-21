@@ -2,22 +2,38 @@ use crate::lyrics::fold_vietnamese;
 use crate::models::{
     RecommendationsResponse, SharedState, TasteEventPayload, TasteProfile, TrackMeta,
 };
+use crate::vault::{secure_wipe_file, EncryptedMongoVault};
 use crate::ytmusic;
 use futures_util::future::join_all;
 use std::collections::HashSet;
 use std::path::Path;
 
-pub fn load_taste_profile(path: &Path) -> TasteProfile {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+pub fn load_or_migrate_taste_profile(
+    vault: &EncryptedMongoVault,
+    legacy_path: &Path,
+) -> TasteProfile {
+    if let Some(existing) = vault.get_decrypted::<TasteProfile>("taste_profile") {
+        if legacy_path.exists() {
+            secure_wipe_file(legacy_path);
+        }
+        return existing;
+    }
+    if legacy_path.exists() {
+        if let Some(migrated) = std::fs::read_to_string(legacy_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<TasteProfile>(&s).ok())
+        {
+            let _ = vault.put_encrypted("taste_profile", &migrated);
+            secure_wipe_file(legacy_path);
+            return migrated;
+        }
+        secure_wipe_file(legacy_path);
+    }
+    TasteProfile::default()
 }
 
-pub fn save_taste_profile(path: &Path, profile: &TasteProfile) {
-    if let Ok(json_str) = serde_json::to_string_pretty(profile) {
-        let _ = std::fs::write(path, json_str);
-    }
+pub fn save_taste_profile(vault: &EncryptedMongoVault, profile: &TasteProfile) {
+    let _ = vault.put_encrypted("taste_profile", profile);
 }
 
 fn add_artist_weight(profile: &mut TasteProfile, raw_artist: &str, delta: f64) {
@@ -107,13 +123,13 @@ pub async fn record_taste_event(state: &SharedState, payload: TasteEventPayload)
         _ => {}
     }
 
-    save_taste_profile(&state.taste_file, &taste);
+    save_taste_profile(&state.vault, &taste);
 }
 
 /// Generates Personalized "Hợp Gu Của Bạn" Recommendations via YouTube Music Collaborative Radio + Top-Artist Affinity
 pub async fn build_recommendations(state: &SharedState) -> RecommendationsResponse {
     // Also incorporate offline cached tracks into taste if profile is fresh!
-    let cached_entries = crate::stream::read_cache_index(&state.cache_index_file);
+    let cached_entries = crate::stream::read_cache_index(state);
     {
         let mut taste = state.taste.write().await;
         if taste.seed_tracks.is_empty() && !cached_entries.is_empty() {
@@ -134,7 +150,7 @@ pub async fn build_recommendations(state: &SharedState) -> RecommendationsRespon
                 add_artist_weight(&mut taste, &tm.artist, 2.0);
                 push_seed_track(&mut taste, tm);
             }
-            save_taste_profile(&state.taste_file, &taste);
+            save_taste_profile(&state.vault, &taste);
         }
     }
 

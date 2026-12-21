@@ -23,15 +23,15 @@ const UPSTREAM_CHUNK_SIZE: u64 = 524_288; // 512 KB bounded Range chunks
 const PREWARM_HEAD_SIZE: u64 = 262_144; // 256 KB instant RAM head buffer
 const DISK_READ_CHUNK: usize = 65_536; // 64 KB disk streaming buffer
 
-pub fn read_cache_index(index_path: &Path) -> HashMap<String, CachedTrackEntry> {
-    std::fs::read_to_string(index_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
+pub fn read_cache_index(state: &SharedState) -> HashMap<String, CachedTrackEntry> {
+    state
+        .vault
+        .get_decrypted::<HashMap<String, CachedTrackEntry>>("cache_index")
         .unwrap_or_default()
 }
 
-pub fn write_cache_entry(index_path: &Path, video_id: &str, meta: &TrackMeta, file_path: &Path) {
-    let mut idx = read_cache_index(index_path);
+pub fn write_cache_entry(state: &SharedState, video_id: &str, meta: &TrackMeta, file_path: &Path) {
+    let mut idx = read_cache_index(state);
     idx.insert(
         video_id.to_string(),
         CachedTrackEntry {
@@ -47,13 +47,11 @@ pub fn write_cache_entry(index_path: &Path, video_id: &str, meta: &TrackMeta, fi
             file_path: file_path.to_string_lossy().to_string(),
         },
     );
-    if let Ok(json_str) = serde_json::to_string_pretty(&idx) {
-        let _ = std::fs::write(index_path, json_str);
-    }
+    let _ = state.vault.put_encrypted("cache_index", &idx);
 }
 
 fn get_cached_file(state: &SharedState, video_id: &str) -> Option<(PathBuf, u64)> {
-    let idx = read_cache_index(&state.cache_index_file);
+    let idx = read_cache_index(state);
     if let Some(entry) = idx.get(video_id) {
         let p = PathBuf::from(&entry.file_path);
         if let Ok(m) = std::fs::metadata(&p) {
@@ -506,7 +504,7 @@ pub async fn ensure_full_file_cached(
                     std::fs::rename(&part_path, &final_path)
                         .map_err(|e| format!("rename failed: {}", e))?;
 
-                    write_cache_entry(&st.cache_index_file, &vid, &meta_clone, &final_path);
+                    write_cache_entry(&st, &vid, &meta_clone, &final_path);
                     Ok(final_path)
                 }
                 .await;

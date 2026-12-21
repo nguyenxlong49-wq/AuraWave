@@ -5,9 +5,41 @@ export const API_BASE =
     ? 'http://127.0.0.1:47831'
     : '';
 
+export function getSessionToken(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.aurawaveDesktop?.getAuthToken?.() || '';
+  } catch {
+    return '';
+  }
+}
+
+export function authHeaders(extra?: Record<string, string>): Record<string, string> {
+  const token = getSessionToken();
+  const headers: Record<string, string> = { ...(extra || {}) };
+  if (token) {
+    headers['X-AuraWave-Token'] = token;
+  }
+  return headers;
+}
+
+export function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const mergedHeaders: Record<string, string> = {
+    ...authHeaders(),
+    ...((init.headers as Record<string, string>) || {}),
+  };
+  return fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: mergedHeaders,
+  });
+}
+
 export function proxiedImage(url?: string): string {
   if (!url) return '';
-  return `${API_BASE}/api/img?u=${encodeURIComponent(url)}`;
+  const params = new URLSearchParams({ u: url });
+  const token = getSessionToken();
+  if (token) params.set('awt', token);
+  return `${API_BASE}/api/img?${params.toString()}`;
 }
 
 export function formatTime(sec: number): string {
@@ -38,6 +70,8 @@ export function streamUrl(track: Track): string {
     durationText: track.durationText || '0:00',
     coverUrl: track.coverUrl,
   });
+  const token = getSessionToken();
+  if (token) params.set('awt', token);
   return `${API_BASE}/api/stream/${encodeURIComponent(track.videoId)}?${params.toString()}`;
 }
 
@@ -58,7 +92,7 @@ export function prewarmTracks(input: Track | Track[], immediate = false) {
     if (!batch.length) return;
     for (const t of batch) prewarmedSessionIds.add(t.videoId);
 
-    fetch(`${API_BASE}/api/prewarm`, {
+    apiFetch('/api/prewarm', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -90,21 +124,57 @@ export function greeting(date = new Date()): string {
   return 'Chào buổi tối';
 }
 
-export function loadJSON<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
+export interface VaultStatePayload {
+  favorites?: Track[];
+  recentTracks?: Track[];
+  recentSearches?: string[];
 }
 
-export function saveJSON(key: string, value: unknown) {
+export async function fetchVaultState(): Promise<{
+  favorites: Track[];
+  recentTracks: Track[];
+  recentSearches: string[];
+}> {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    const res = await apiFetch('/api/vault/state');
+    if (res.ok) {
+      const data = await res.json();
+      return {
+        favorites: Array.isArray(data.favorites) ? data.favorites : [],
+        recentTracks: Array.isArray(data.recentTracks) ? data.recentTracks : [],
+        recentSearches: Array.isArray(data.recentSearches) ? data.recentSearches : [],
+      };
+    }
   } catch {
-    // ignore quota
+    // ignore
   }
+  return { favorites: [], recentTracks: [], recentSearches: [] };
+}
+
+export function saveVaultState(payload: VaultStatePayload) {
+  apiFetch('/api/vault/state', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
+
+/** One-time legacy localStorage reader + immediate wipe (OWASP MASVS-STORAGE-1) */
+export function consumeAndScrubLegacyLocalStorage<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw !== null) {
+      localStorage.removeItem(key);
+      return JSON.parse(raw) as T;
+    }
+  } catch {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
+  }
+  return null;
 }
 
 export function sendTasteEvent(payload: {
@@ -114,7 +184,7 @@ export function sendTasteEvent(payload: {
   recentTracks?: Track[];
   query?: string;
 }) {
-  fetch(`${API_BASE}/api/taste/event`, {
+  apiFetch('/api/taste/event', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
