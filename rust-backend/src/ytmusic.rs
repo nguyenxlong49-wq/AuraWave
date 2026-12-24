@@ -282,8 +282,8 @@ pub async fn remember_tracks(state: &SharedState, tracks: &[TrackMeta]) {
     }
 }
 
-/// Fast Pure-Rust YouTube Music Song Search (~140-220ms)
-pub async fn search_songs(state: &SharedState, query: &str) -> Vec<TrackMeta> {
+/// Fast Pure-Rust YouTube Music Song Search (~140-220ms), raw upstream results.
+pub async fn search_songs_raw(state: &SharedState, query: &str) -> Vec<TrackMeta> {
     let norm = crate::lyrics::normalize_vn_music_spelling(query.trim());
     let key = norm.to_lowercase();
     if key.is_empty() {
@@ -351,6 +351,12 @@ pub async fn search_songs(state: &SharedState, query: &str) -> Vec<TrackMeta> {
     }
 
     tracks
+}
+
+/// Search with original-track priority: drops AI covers / AI tracks / medleys.
+pub async fn search_songs(state: &SharedState, query: &str) -> Vec<TrackMeta> {
+    let raw = search_songs_raw(state, query).await;
+    crate::track_filter::filter_tracks(raw, crate::track_filter::SearchFilterMode::Strict, false).0
 }
 
 /// 1-Character Instant Autocomplete + Song Suggestions (~120ms)

@@ -2,6 +2,7 @@ mod lyrics;
 mod models;
 mod recommend;
 mod stream;
+mod track_filter;
 mod vault;
 mod ytmusic;
 
@@ -36,6 +37,10 @@ use zeroize::Zeroizing;
 #[derive(Deserialize)]
 struct SearchQuery {
     q: Option<String>,
+    /// strict (default) | balanced | off
+    filter: Option<String>,
+    #[serde(alias = "hideCovers")]
+    hide_covers: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -430,9 +435,16 @@ async fn api_search(
 ) -> impl IntoResponse {
     let query = sanitize_text(&q.q.unwrap_or_default(), 160);
     if query.is_empty() {
-        return Json(json!({ "tracks": [] }));
+        return Json(json!({ "tracks": [], "filter": null }));
     }
-    let tracks = ytmusic::search_songs(&state, &query).await;
+    let mode = q
+        .filter
+        .as_deref()
+        .and_then(|s| s.parse::<track_filter::SearchFilterMode>().ok())
+        .unwrap_or(track_filter::SearchFilterMode::Strict);
+    let raw = ytmusic::search_songs_raw(&state, &query).await;
+    let (tracks, report) =
+        track_filter::filter_tracks(raw, mode, q.hide_covers.unwrap_or(false));
     if let Some(first) = tracks.first() {
         let st = state.clone();
         let vid = first.video_id.clone();
@@ -442,7 +454,7 @@ async fn api_search(
             stream::prewarm_track(st, vid, ti, ar).await;
         });
     }
-    Json(json!({ "tracks": tracks }))
+    Json(json!({ "tracks": tracks, "filter": report }))
 }
 
 async fn api_suggest_keywords(
@@ -463,7 +475,9 @@ async fn api_suggest_tracks(
         return Json(json!({ "tracks": [] }));
     }
 
-    let (keywords, mut instant_songs) = ytmusic::fetch_music_suggestions(&state, &trimmed).await;
+    let (keywords, instant_raw) = ytmusic::fetch_music_suggestions(&state, &trimmed).await;
+    let mut instant_songs =
+        track_filter::filter_tracks(instant_raw, track_filter::SearchFilterMode::Strict, false).0;
     if instant_songs.len() < 5 {
         let target = if trimmed.chars().count() == 1 && !keywords.is_empty() {
             keywords[0].as_str()
