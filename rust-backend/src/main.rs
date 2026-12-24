@@ -582,12 +582,14 @@ async fn api_img(State(state): State<SharedState>, Query(q): Query<ImgQuery>) ->
                 .to_string();
             if let Ok(bytes) = resp.bytes().await {
                 if bytes.len() <= 8 * 1024 * 1024 {
-                    return Response::builder()
+                    if let Ok(resp) = Response::builder()
                         .status(StatusCode::OK)
                         .header(header::CONTENT_TYPE, ct)
                         .header(header::CACHE_CONTROL, "public, max-age=86400")
                         .body(Body::from(bytes))
-                        .unwrap();
+                    {
+                        return resp;
+                    }
                 }
             }
             StatusCode::BAD_GATEWAY.into_response()

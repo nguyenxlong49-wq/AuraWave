@@ -48,6 +48,20 @@ function probeLocalPort(port) {
   });
 }
 
+async function probeAuraWaveHealth(port) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (!data || data.ok !== true || data.engine !== 'AuraWave-Rust') return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 function resolveNativeBinaryPaths() {
   // Packaged ASAR mode places native binaries in `resources/bin/`
   const packagedBinDir = path.join(process.resourcesPath || '', 'bin');
@@ -103,49 +117,63 @@ async function ensureEmbeddedAudioServer() {
     // ignore
   }
 
-  if (await probeLocalPort(47831)) {
+  const existingHealth = await probeAuraWaveHealth(47831);
+  if (existingHealth) {
+    if (existingHealth.sessionAuthEnforced && !isDevMode) {
+      throw new Error(
+        'Port 47831 is already used by another AuraWave backend session. Close the existing AuraWave process and try again.'
+      );
+    }
     return;
   }
 
-  const { rustExe, bundledYtdlp, workDir } = resolveNativeBinaryPaths();
-  if (fs.existsSync(rustExe)) {
-    if (!verifyRustBinaryIntegrity(rustExe)) {
-      console.error('[AuraWave-MASVS] Native binary integrity check failed! Refusing execution.');
-      app.quit();
-      return;
-    }
+  if (await probeLocalPort(47831)) {
+    throw new Error(
+      'Port 47831 is already in use by another local service. Close it before launching AuraWave.'
+    );
+  }
 
-    try {
-      rustServerProc = spawn(rustExe, [], {
-        cwd: workDir,
-        windowsHide: true,
-        stdio: 'ignore',
-        env: {
-          SystemRoot: process.env.SystemRoot || 'C:\\Windows',
-          WINDIR: process.env.WINDIR || 'C:\\Windows',
-          PATH: 'C:\\Windows\\System32;C:\\Windows',
-          USERPROFILE: process.env.USERPROFILE || '',
-          APPDATA: process.env.APPDATA || '',
-          LOCALAPPDATA: process.env.LOCALAPPDATA || '',
-          TEMP: process.env.TEMP || '',
-          TMP: process.env.TMP || '',
-          AURAWAVE_PORT: '47831',
-          AURAWAVE_SESSION_TOKEN: SESSION_TOKEN,
-          AURAWAVE_ROOT_DIR: workDir,
-          AURAWAVE_DATA_DIR: userDataDir,
-          AURAWAVE_BUNDLED_YTDLP: bundledYtdlp,
-        },
-      });
-      rustServerProc.on('error', () => {});
-    } catch {
-      // ignore
-    }
+  const { rustExe, bundledYtdlp, workDir } = resolveNativeBinaryPaths();
+  if (!fs.existsSync(rustExe)) {
+    throw new Error(`AuraWave backend binary not found at ${rustExe}`);
+  }
+  if (!verifyRustBinaryIntegrity(rustExe)) {
+    throw new Error('Native binary integrity check failed. Refusing to launch backend.');
+  }
+
+  try {
+    rustServerProc = spawn(rustExe, [], {
+      cwd: workDir,
+      windowsHide: true,
+      stdio: 'ignore',
+      env: {
+        SystemRoot: process.env.SystemRoot || 'C:\\Windows',
+        WINDIR: process.env.WINDIR || 'C:\\Windows',
+        PATH: 'C:\\Windows\\System32;C:\\Windows',
+        USERPROFILE: process.env.USERPROFILE || '',
+        APPDATA: process.env.APPDATA || '',
+        LOCALAPPDATA: process.env.LOCALAPPDATA || '',
+        TEMP: process.env.TEMP || '',
+        TMP: process.env.TMP || '',
+        AURAWAVE_PORT: '47831',
+        AURAWAVE_SESSION_TOKEN: SESSION_TOKEN,
+        AURAWAVE_ROOT_DIR: workDir,
+        AURAWAVE_DATA_DIR: userDataDir,
+        AURAWAVE_BUNDLED_YTDLP: bundledYtdlp,
+      },
+    });
+    rustServerProc.on('error', () => {});
+  } catch (err) {
+    throw new Error(`Failed to start AuraWave backend: ${err?.message || String(err)}`);
   }
 
   for (let i = 0; i < 45; i++) {
-    if (await probeLocalPort(47831)) return;
+    const health = await probeAuraWaveHealth(47831);
+    if (health) return;
     await new Promise((r) => setTimeout(r, 60));
   }
+
+  throw new Error('AuraWave backend did not become healthy on 127.0.0.1:47831.');
 }
 
 function stopEmbeddedAudioServer() {
@@ -311,7 +339,14 @@ ipcMain.handle('window:is-maximized', (event) => {
 
 app.whenReady().then(async () => {
   hardenElectronSession();
-  await ensureEmbeddedAudioServer();
+  try {
+    await ensureEmbeddedAudioServer();
+  } catch (err) {
+    console.error('[AuraWave] Startup aborted:', err?.message || err);
+    stopEmbeddedAudioServer();
+    app.quit();
+    return;
+  }
   createWindow();
 
   app.on('activate', () => {
