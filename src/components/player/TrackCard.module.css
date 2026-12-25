@@ -26,8 +26,9 @@
   justify-content: center;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.75);
-  color: white;
+  color: var(--color-text-primary);
   opacity: 0;
+  transition: opacity 0.16s ease, transform 0.14s ease;
 }
 
 .card:hover .downloadFab, .card:focus-within .downloadFab, .downloadFab:disabled {

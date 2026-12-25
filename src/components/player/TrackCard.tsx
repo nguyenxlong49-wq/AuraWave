@@ -55,7 +55,7 @@ export const TrackCard: React.FC<TrackCardProps> = ({
             onDownload(track);
           }}
         >
-          {isDownloading ? <LoaderCircle size={18} /> : isCached ? <Check size={18} /> : <Download size={18} />}
+          {isDownloading ? <LoaderCircle size={18} className="aw-spin" /> : isCached ? <Check size={18} /> : <Download size={18} />}
         </button>
         <span
           className={`${styles.playFab} ${
