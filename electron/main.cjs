@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, session, shell } = require('electron');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const path = require('path');
@@ -52,11 +52,16 @@ async function probeAuraWaveHealth(port) {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
       headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(750),
     });
     if (!res.ok) return null;
     const data = await res.json().catch(() => null);
-    if (!data || data.ok !== true || data.engine !== 'AuraWave-Rust') return null;
-    return data;
+    const isAuraWaveRust =
+      data &&
+      data.ok === true &&
+      (data.backendLanguage === 'Rust' ||
+        String(data.engine || '').startsWith('AuraWave'));
+    return isAuraWaveRust ? data : null;
   } catch {
     return null;
   }
@@ -167,10 +172,10 @@ async function ensureEmbeddedAudioServer() {
     throw new Error(`Failed to start AuraWave backend: ${err?.message || String(err)}`);
   }
 
-  for (let i = 0; i < 45; i++) {
+  for (let i = 0; i < 65; i++) {
     const health = await probeAuraWaveHealth(47831);
     if (health) return;
-    await new Promise((r) => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, 80));
   }
 
   throw new Error('AuraWave backend did not become healthy on 127.0.0.1:47831.');
@@ -342,7 +347,11 @@ app.whenReady().then(async () => {
   try {
     await ensureEmbeddedAudioServer();
   } catch (err) {
-    console.error('[AuraWave] Startup aborted:', err?.message || err);
+    const msg = err?.message || String(err);
+    console.error('[AuraWave] Startup aborted:', msg);
+    if (!isCaptureMode) {
+      dialog.showErrorBox('AuraWave — Cảnh báo khởi động', msg);
+    }
     stopEmbeddedAudioServer();
     app.quit();
     return;
