@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Pause, Check, PlusCircle, ArrowDown } from 'lucide-react';
+import { Play, Pause, Check, PlusCircle, ArrowDown, Download, LoaderCircle } from 'lucide-react';
 import { Track } from '../../types/music';
 import { prewarmTracks } from '../../lib/api';
 import styles from './TrackRow.module.css';
@@ -11,6 +11,8 @@ interface TrackRowProps {
   isPlaying: boolean;
   isLiked: boolean;
   isCached: boolean;
+  isDownloading: boolean;
+  onDownload: (track: Track) => void;
   onPlay: (track: Track) => void;
   onToggleLike: (track: Track) => void;
 }
@@ -22,6 +24,8 @@ export const TrackRow: React.FC<TrackRowProps> = ({
   isPlaying,
   isLiked,
   isCached,
+  isDownloading,
+  onDownload,
   onPlay,
   onToggleLike,
 }) => {
@@ -33,7 +37,10 @@ export const TrackRow: React.FC<TrackRowProps> = ({
       onMouseEnter={() => prewarmTracks(track)}
       onClick={() => onPlay(track)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') onPlay(track);
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onPlay(track);
+        }
       }}
     >
       <div className={styles.indexCell}>
@@ -91,7 +98,21 @@ export const TrackRow: React.FC<TrackRowProps> = ({
         {track.album}
       </div>
 
-      <div>
+      <div className={styles.actions}>
+        <button
+          type="button"
+          className={styles.downloadBtn}
+          disabled={isCached || isDownloading}
+          title={isCached ? 'Đã tải Offline' : isDownloading ? 'Đang tải' : 'Tải để nghe Offline'}
+          aria-label={isCached ? 'Đã tải Offline' : 'Tải bài hát'}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDownload(track);
+          }}
+        >
+          {isDownloading ? <LoaderCircle size={17} className={styles.spinning} /> :
+            isCached ? <Check size={17} /> : <Download size={17} />}
+        </button>
         <button
           type="button"
           className={`${styles.likeBtn} ${isLiked ? styles.liked : ''}`}

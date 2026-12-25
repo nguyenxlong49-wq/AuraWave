@@ -15,6 +15,29 @@
   background: #1f1f1f;
 }
 
+.downloadFab {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.75);
+  color: white;
+  opacity: 0;
+}
+
+.card:hover .downloadFab, .card:focus-within .downloadFab, .downloadFab:disabled {
+  opacity: 1;
+}
+
+.downloadFab:disabled {
+  color: var(--color-accent-primary);
+}
+
 .coverWrap {
   position: relative;
   width: 100%;

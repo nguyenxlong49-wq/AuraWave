@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Pause } from 'lucide-react';
+import { Play, Pause, Download, Check, LoaderCircle } from 'lucide-react';
 import { Track } from '../../types/music';
 import { prewarmTracks } from '../../lib/api';
 import styles from './TrackCard.module.css';
@@ -8,6 +8,9 @@ interface TrackCardProps {
   track: Track;
   isCurrent: boolean;
   isPlaying: boolean;
+  isCached: boolean;
+  isDownloading: boolean;
+  onDownload: (track: Track) => void;
   onPlay: (track: Track) => void;
 }
 
@@ -15,6 +18,9 @@ export const TrackCard: React.FC<TrackCardProps> = ({
   track,
   isCurrent,
   isPlaying,
+  isCached,
+  isDownloading,
+  onDownload,
   onPlay,
 }) => {
   return (
@@ -25,7 +31,10 @@ export const TrackCard: React.FC<TrackCardProps> = ({
       onMouseEnter={() => prewarmTracks(track)}
       onClick={() => onPlay(track)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') onPlay(track);
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onPlay(track);
+        }
       }}
     >
       <div className={styles.coverWrap}>
@@ -35,6 +44,19 @@ export const TrackCard: React.FC<TrackCardProps> = ({
           className={styles.cover}
           loading="lazy"
         />
+        <button
+          type="button"
+          className={styles.downloadFab}
+          disabled={isCached || isDownloading}
+          title={isCached ? 'Đã tải Offline' : isDownloading ? 'Đang tải' : 'Tải để nghe Offline'}
+          aria-label={isCached ? 'Đã tải Offline' : 'Tải bài hát'}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDownload(track);
+          }}
+        >
+          {isDownloading ? <LoaderCircle size={18} /> : isCached ? <Check size={18} /> : <Download size={18} />}
+        </button>
         <span
           className={`${styles.playFab} ${
             isCurrent && isPlaying ? styles.playFabVisible : ''

@@ -429,6 +429,29 @@ async fn api_home(State(state): State<SharedState>) -> impl IntoResponse {
     Json(json!({ "sections": sections }))
 }
 
+async fn api_charts(State(state): State<SharedState>) -> Response {
+    let tracks = tokio::time::timeout(Duration::from_secs(15), ytmusic::regional_chart(&state))
+        .await.unwrap_or_default();
+    if tracks.is_empty() {
+        return (StatusCode::BAD_GATEWAY, Json(json!({ "error": "Chart unavailable" }))).into_response();
+    }
+    Json(json!({ "tracks": tracks })).into_response()
+}
+
+async fn api_download(State(state): State<SharedState>, Json(track): Json<TrackMeta>) -> Response {
+    let original_id = track.video_id.clone();
+    let Some(track) = sanitize_track(track) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if original_id.len() != 11 || original_id != track.video_id {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    match stream::ensure_full_file_cached(state, track.video_id.clone(), track, None).await {
+        Some(_) => Json(json!({ "cached": true })).into_response(),
+        None => (StatusCode::BAD_GATEWAY, Json(json!({ "error": "Download failed" }))).into_response(),
+    }
+}
+
 async fn api_search(
     State(state): State<SharedState>,
     Query(q): Query<SearchQuery>,
@@ -828,6 +851,8 @@ async fn main() {
         .route("/api/vault/state", get(api_vault_get).post(api_vault_post))
         .route("/api/discover", get(api_discover))
         .route("/api/home", get(api_home))
+        .route("/api/charts", get(api_charts))
+        .route("/api/download", post(api_download))
         .route("/api/search", get(api_search))
         .route("/api/suggest-keywords", get(api_suggest_keywords))
         .route("/api/suggest-tracks", get(api_suggest_tracks))

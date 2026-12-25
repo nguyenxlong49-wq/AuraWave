@@ -270,6 +270,72 @@ fn collect_responsive_items(val: &Value, out: &mut Vec<TrackMeta>, cap: usize) {
     }
 }
 
+// Chart playlists are returned as two-row items. Keep their upstream order.
+fn chart_playlist_id(value: &Value) -> Option<String> {
+    match value {
+        Value::Object(map) => {
+            if let Some(item) = map.get("musicTwoRowItemRenderer") {
+                let id = item.pointer("/navigationEndpoint/browseEndpoint/browseId")
+                    .and_then(Value::as_str)
+                    .or_else(|| item.pointer("/title/runs/0/navigationEndpoint/browseEndpoint/browseId").and_then(Value::as_str));
+                if let Some(id) = id.filter(|id| id.starts_with("VL")) {
+                    return Some(id.to_string());
+                }
+            }
+            map.values().find_map(chart_playlist_id)
+        }
+        Value::Array(items) => items.iter().find_map(chart_playlist_id),
+        _ => None,
+    }
+}
+
+async fn browse(state: &SharedState, body: Value) -> Option<Value> {
+    state.http.post("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+        .header("Origin", "https://music.youtube.com")
+        .header("Referer", "https://music.youtube.com/")
+        .json(&body).send().await.ok()?
+        .error_for_status().ok()?.json().await.ok()
+}
+
+/// YouTube Music's first regional chart playlist, in provider order.
+pub async fn regional_chart(state: &SharedState) -> Vec<TrackMeta> {
+    let Some(charts) = browse(state, json!({
+        "browseId": "FEmusic_charts",
+        "formData": { "selectedValues": ["VN"] },
+        "context": web_remix_context()
+    })).await else { return Vec::new() };
+    let Some(id) = chart_playlist_id(&charts) else { return Vec::new() };
+    let Some(playlist) = browse(state, json!({
+        "browseId": id,
+        "context": web_remix_context()
+    })).await else { return Vec::new() };
+    let mut tracks = Vec::new();
+    collect_responsive_items(&playlist, &mut tracks, 50);
+    remember_tracks(state, &tracks).await;
+    tracks
+}
+
+#[cfg(test)]
+mod chart_tests {
+    use super::*;
+
+    #[test]
+    fn finds_playlist_browse_id_and_ignores_video_ids() {
+        let response = json!({
+            "contents": [
+                {"musicTwoRowItemRenderer": {"navigationEndpoint": {"watchEndpoint": {"videoId": "abcdefghijk"}}}},
+                {"musicTwoRowItemRenderer": {"navigationEndpoint": {"browseEndpoint": {"browseId": "VLPLchart"}}}}
+            ]
+        });
+        assert_eq!(chart_playlist_id(&response).as_deref(), Some("VLPLchart"));
+    }
+
+    #[test]
+    fn missing_playlist_returns_none() {
+        assert!(chart_playlist_id(&json!({"contents": []})).is_none());
+    }
+}
+
 pub async fn remember_tracks(state: &SharedState, tracks: &[TrackMeta]) {
     let mut map = state.known_tracks.write().await;
     for t in tracks {

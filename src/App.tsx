@@ -39,6 +39,15 @@ const LEGACY_LYRIC_OFFSETS_KEY = 'aurawave_lyric_offsets_v1';
 
 const COLLECTIONS: CollectionMeta[] = [
   {
+    id: 'chart-vn',
+    title: 'Bảng xếp hạng thịnh hành',
+    kindLabel: 'YouTube Music · Việt Nam',
+    description: 'Danh sách video nhạc đứng đầu bảng xếp hạng khu vực Việt Nam.',
+    gradient: ['#b91c63', '#f59e0b'],
+    icon: 'wave',
+    query: 'chart-vn',
+  },
+  {
     id: 'for-you',
     title: 'Đài Phát Hợp Gu',
     kindLabel: 'Dành riêng cho bạn',
@@ -186,6 +195,7 @@ export const App: React.FC = () => {
   const [cachedIds, setCachedIds] = useState<Set<string>>(new Set());
   const [playlistCache, setPlaylistCache] = useState<Record<string, Track[]>>({});
   const [playlistLoadingId, setPlaylistLoadingId] = useState<string | null>(null);
+  const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
 
   const [favorites, setFavorites] = useState<Track[]>([]);
   const [recentTracks, setRecentTracks] = useState<Track[]>([]);
@@ -271,6 +281,29 @@ export const App: React.FC = () => {
       // ignore
     }
   }, []);
+
+  const handleDownload = useCallback(async (track: Track) => {
+    setDownloadingIds((prev) => new Set(prev).add(track.videoId));
+    showToast('Đang tải ' + track.title);
+    try {
+      const res = await apiFetch('/api/download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(track),
+      });
+      if (!res.ok) throw new Error('Download failed');
+      await refreshCacheList();
+      showToast('Đã tải để nghe Offline');
+    } catch {
+      showToast('Không tải được bài hát. Vui lòng thử lại.');
+    } finally {
+      setDownloadingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(track.videoId);
+        return next;
+      });
+    }
+  }, [refreshCacheList, showToast]);
 
   // Load multi-shelf Home + encrypted MongoDB Vault state
   useEffect(() => {
@@ -397,14 +430,16 @@ export const App: React.FC = () => {
 
     let cancelled = false;
     setPlaylistLoadingId(meta.id);
-    apiFetch(`/api/search?q=${encodeURIComponent(meta.query)}`)
+    apiFetch(meta.id === 'chart-vn' ? '/api/charts' : `/api/search?q=${encodeURIComponent(meta.query)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (!cancelled && Array.isArray(data?.tracks)) {
-          setPlaylistCache((prev) => ({ ...prev, [meta.id]: data.tracks }));
+        if (!cancelled) {
+          setPlaylistCache((prev) => ({ ...prev, [meta.id]: Array.isArray(data?.tracks) ? data.tracks : [] }));
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) setPlaylistCache((prev) => ({ ...prev, [meta.id]: [] }));
+      })
       .finally(() => {
         if (!cancelled) setPlaylistLoadingId(null);
       });
@@ -469,7 +504,10 @@ export const App: React.FC = () => {
       const audio = audioRef.current;
       if (!audio) return;
 
-      if (contextList && contextList.length > 0) setQueue(contextList);
+      if (contextList && contextList.length > 0) {
+        setQueue(contextList);
+        setRightPanelMode('queue');
+      }
       setPlayingCollectionId(collectionId);
 
       if (currentTrack?.videoId === track.videoId && audio.src) {
@@ -791,6 +829,13 @@ export const App: React.FC = () => {
                   <div className={styles.filterBar}>
                     <button
                       type="button"
+                      className={styles.filterChip}
+                      onClick={() => navigateTo({ kind: 'collection', id: 'chart-vn' })}
+                    >
+                      Bảng xếp hạng thịnh hành
+                    </button>
+                    <button
+                      type="button"
                       className={`${styles.filterChip} ${
                         homeFilter === 'all' ? styles.filterChipActive : ''
                       }`}
@@ -940,6 +985,9 @@ export const App: React.FC = () => {
                               currentTrack?.videoId === track.videoId
                             }
                             isPlaying={isPlaying}
+                            isCached={cachedIds.has(track.videoId)}
+                            isDownloading={downloadingIds.has(track.videoId)}
+                            onDownload={handleDownload}
                             onPlay={(t) =>
                               playTrack(t, recommendations.tracks, 'for-you')
                             }
@@ -980,6 +1028,9 @@ export const App: React.FC = () => {
                                 currentTrack?.videoId === track.videoId
                               }
                               isPlaying={isPlaying}
+                              isCached={cachedIds.has(track.videoId)}
+                              isDownloading={downloadingIds.has(track.videoId)}
+                              onDownload={handleDownload}
                               onPlay={(t) => playTrack(t, sec.tracks)}
                             />
                           ))}
@@ -1094,10 +1145,27 @@ export const App: React.FC = () => {
                       ))}
                     </div>
                   ) : activeCollection.tracks.length === 0 ? (
-                    <p style={{ color: 'var(--color-text-secondary)' }}>
-                      Danh sách này hiện chưa có bài hát nào. Hãy khám phá và
-                      thêm bài hát bạn yêu thích!
-                    </p>
+                    activeCollection.meta.id === 'chart-vn' ? (
+                      <div>
+                        <p>Chưa lấy được bảng xếp hạng từ YouTube Music.</p>
+                        <button
+                          type="button"
+                          className={styles.filterChip}
+                          onClick={() => setPlaylistCache((prev) => {
+                            const next = { ...prev };
+                            delete next['chart-vn'];
+                            return next;
+                          })}
+                        >
+                          Thử lại
+                        </button>
+                      </div>
+                    ) : (
+                      <p style={{ color: 'var(--color-text-secondary)' }}>
+                        Danh sách này hiện chưa có bài hát nào. Hãy khám phá và
+                        thêm bài hát bạn yêu thích!
+                      </p>
+                    )
                   ) : (
                     <>
                       <div className={styles.tableHeader}>
@@ -1127,6 +1195,8 @@ export const App: React.FC = () => {
                             isPlaying={isPlaying}
                             isLiked={favoriteIds.has(track.videoId)}
                             isCached={cachedIds.has(track.videoId)}
+                            isDownloading={downloadingIds.has(track.videoId)}
+                            onDownload={handleDownload}
                             onPlay={(t) =>
                               playTrack(
                                 t,
@@ -1222,6 +1292,8 @@ export const App: React.FC = () => {
                               isPlaying={isPlaying}
                               isLiked={favoriteIds.has(t.videoId)}
                               isCached={cachedIds.has(t.videoId)}
+                              isDownloading={downloadingIds.has(t.videoId)}
+                              onDownload={handleDownload}
                               onPlay={(tr) => playTrack(tr, searchResults)}
                               onToggleLike={handleToggleLike}
                             />
@@ -1245,6 +1317,8 @@ export const App: React.FC = () => {
                               isPlaying={isPlaying}
                               isLiked={favoriteIds.has(t.videoId)}
                               isCached={cachedIds.has(t.videoId)}
+                              isDownloading={downloadingIds.has(t.videoId)}
+                              onDownload={handleDownload}
                               onPlay={(tr) => playTrack(tr, searchResults)}
                               onToggleLike={handleToggleLike}
                             />

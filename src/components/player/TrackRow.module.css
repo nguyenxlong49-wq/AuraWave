@@ -1,6 +1,6 @@
 .row {
   display: grid;
-  grid-template-columns: 36px minmax(200px, 2.4fr) minmax(120px, 1.4fr) 44px 56px;
+  grid-template-columns: 36px minmax(200px, 2.4fr) minmax(120px, 1.4fr) 76px 56px;
   align-items: center;
   gap: var(--space-md);
   height: 56px;
@@ -160,4 +160,35 @@
   font-variant-numeric: tabular-nums;
   font-size: 13px;
   color: var(--color-text-secondary);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+}
+
+.downloadBtn {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-secondary);
+  border-radius: 50%;
+}
+
+.downloadBtn:hover, .downloadBtn:focus-visible {
+  color: #fff;
+}
+
+.downloadBtn:disabled {
+  color: var(--color-accent-primary);
+}
+
+.spinning {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
