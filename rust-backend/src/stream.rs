@@ -640,19 +640,17 @@ async fn serve_file_range_response(path: PathBuf, total: u64, req_headers: &Head
         }
     };
 
-    Some(
-        Response::builder()
-            .status(StatusCode::PARTIAL_CONTENT)
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::ACCEPT_RANGES, "bytes")
-            .header(header::CONTENT_LENGTH, content_len.to_string())
-            .header(
-                header::CONTENT_RANGE,
-                format!("bytes {}-{}/{}", start, end, total),
-            )
-            .body(Body::from_stream(stream))
-            .unwrap(),
-    )
+    Response::builder()
+        .status(StatusCode::PARTIAL_CONTENT)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, content_len.to_string())
+        .header(
+            header::CONTENT_RANGE,
+            format!("bytes {}-{}/{}", start, end, total),
+        )
+        .body(Body::from_stream(stream))
+        .ok()
 }
 
 /// Hybrid HTTP Range Audio Streamer:
@@ -704,7 +702,7 @@ pub async fn serve_audio_stream(
         return Response::builder()
             .status(StatusCode::BAD_GATEWAY)
             .body(Body::from("Unable to resolve audio stream"))
-            .unwrap();
+            .unwrap_or_else(|_| Response::new(Body::from("Unable to resolve audio stream")));
     };
 
     let total = resolved.total_size;
@@ -726,7 +724,7 @@ pub async fn serve_audio_stream(
         return Response::builder()
             .status(StatusCode::BAD_GATEWAY)
             .body(Body::from("Unable to seek uncached range"))
-            .unwrap();
+            .unwrap_or_else(|_| Response::new(Body::from("Unable to seek uncached range")));
     }
 
     let content_len = end - start + 1;
@@ -830,5 +828,5 @@ pub async fn serve_audio_stream(
             format!("bytes {}-{}/{}", start, end, total),
         )
         .body(Body::from_stream(body_stream))
-        .unwrap()
+        .unwrap_or_else(|_| Response::new(Body::from("Unable to build stream response")))
 }
