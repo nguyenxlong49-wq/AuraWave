@@ -1,0 +1,47 @@
+name: Build AuraWave Android APK
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "android-app/**"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Run Android unit tests (Core, Lyrics, Filter, AES-256-GCM Vault)
+        working-directory: android-app
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Build installable Debug APK & verify R8 Release APK
+        working-directory: android-app
+        run: |
+          gradle assembleDebug assembleRelease --stacktrace
+          mkdir -p ../release
+          cp app/build/outputs/apk/debug/app-debug.apk ../release/AuraWave-MinimalGlass-Android.apk
+          ls -lh ../release/AuraWave-MinimalGlass-Android.apk
+
+      - name: Upload AuraWave-MinimalGlass-Android.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuraWave-MinimalGlass-Android-APK
+          path: release/AuraWave-MinimalGlass-Android.apk
+          retention-days: 30

@@ -296,9 +296,12 @@ html:not([data-aw-launched='true']) .aw-workspace {
   border: var(--border-glass);
   border-radius: var(--radius-lg);
 }
-button:focus-visible, input:focus-visible, [role="button"]:focus-visible {
-  outline: 2px solid var(--color-accent-primary);
+button:focus-visible, [role="button"]:focus-visible {
+  outline: 1.5px solid rgba(245, 247, 250, 0.32);
   outline-offset: 2px;
+}
+input:focus-visible {
+  outline: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .aw-skeleton, .aw-eq span { animation: none; }
