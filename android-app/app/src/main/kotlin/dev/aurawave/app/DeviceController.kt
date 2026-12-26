@@ -25,6 +25,7 @@ class DeviceController(private val context: Context) : AuraWaveController {
     private val mutableLyrics = MutableStateFlow<List<LyricLine>>(emptyList())
     val lyrics = mutableLyrics.asStateFlow()
     private val lyricsByTrack = mutableMapOf<String, List<LyricLine>>()
+    private val lyricRequests = mutableSetOf<String>()
     override val playback = mutablePlayback.asStateFlow()
     override val library = mutableLibrary.asStateFlow()
     private val tracks = linkedMapOf<String, Track>()
@@ -103,6 +104,13 @@ class DeviceController(private val context: Context) : AuraWaveController {
     private fun updatePlayback() {
         val p = player ?: return
         val track = tracks[p.currentMediaItem?.mediaId]
+        if (track != null && track.videoId !in lyricsByTrack && lyricRequests.add(track.videoId)) {
+            scope.launch {
+                val lines = LrcLibClient.find(track)
+                if (track.videoId !in lyricsByTrack) lyricsByTrack[track.videoId] = lines
+                updatePlayback()
+            }
+        }
         mutableLyrics.value = lyricsByTrack[track?.videoId].orEmpty()
         mutablePlayback.value = PlaybackState(track, p.isPlaying,
             p.currentPosition.coerceAtLeast(0) / 1000.0, p.duration.coerceAtLeast(0) / 1000.0)

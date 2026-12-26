@@ -9,7 +9,9 @@ object LocalSearch {
     fun search(query: String, tracks: List<Track>): SearchSuggestionState {
         val q = fold(query.trim())
         if (q.isEmpty()) return SearchSuggestionState(query)
-        val matches = tracks.filter { fold("${it.title} ${it.artist}").contains(q) }.distinctBy { it.videoId }
+        val matches = tracks.filter {
+            TrackClassifier.isOriginalCandidate(it.title) && fold("${it.title} ${it.artist}").contains(q)
+        }.distinctBy { it.videoId }
         return SearchSuggestionState(query, matches, matches.map { it.title }.distinct().take(5))
     }
 }
