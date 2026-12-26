@@ -1,15 +1,12 @@
 package dev.aurawave.app
 
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.Modifier
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: DeviceController
@@ -21,17 +18,17 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
         controller = DeviceController(this)
         setContent {
-            Column(Modifier.fillMaxSize()) {
-                TextButton(onClick = { selectAudio.launch(arrayOf("audio/*")) }) {
-                    Text("Thêm tệp âm thanh")
-                }
-                TextButton(onClick = { selectLyrics.launch(arrayOf("text/*", "application/octet-stream")) }) {
-                    Text("Thêm lời LRC cho bài đang phát")
-                }
-                Box(Modifier.weight(1f)) { AuraWaveHost(controller) }
-            }
+            AuraWaveHost(
+                controller = controller,
+                onImportAudio = { selectAudio.launch(arrayOf("audio/*")) },
+                onImportLyrics = { selectLyrics.launch(arrayOf("text/*", "application/octet-stream")) }
+            )
         }
     }
     override fun onDestroy() {

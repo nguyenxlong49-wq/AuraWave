@@ -11,7 +11,11 @@ import androidx.compose.runtime.getValue
 
 /** Compact host used until the separate Glass UI module is integrated. */
 @Composable
-fun AuraWaveHost(controller: DeviceController) {
+fun AuraWaveHost(
+    controller: DeviceController,
+    onImportAudio: () -> Unit = {},
+    onImportLyrics: () -> Unit = {}
+) {
     val library by controller.library.collectAsState()
     val playback by controller.playback.collectAsState()
     Column {

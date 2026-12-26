@@ -36,9 +36,10 @@ class DeviceController(private val context: Context) : AuraWaveController {
         ComponentName(context, PlaybackService::class.java))).buildAsync()
     private val handler = Handler(Looper.getMainLooper())
     private val directory = File(context.filesDir, "offline_audio")
+    private val vault = EncryptedVault(File(context.filesDir, "vault/aurawave_vault.enc"))
     private val tick = object : Runnable {
         override fun run() {
-            updatePlayback()
+            if (player?.isPlaying == true) updatePlayback()
             handler.postDelayed(this, 500)
         }
     }
@@ -60,6 +61,14 @@ class DeviceController(private val context: Context) : AuraWaveController {
         }, context.mainExecutor)
         handler.post(tick)
         scope.launch {
+            val restored = withContext(Dispatchers.IO) {
+                runCatching { vault.load() }.getOrDefault(VaultSummary())
+            }
+            (restored.favorites + restored.recent).forEach { tracks[it.videoId] = it }
+            mutableLibrary.value = mutableLibrary.value.copy(
+                favorites = restored.favorites,
+                recent = restored.recent
+            )
             val saved = withContext(Dispatchers.IO) {
                 directory.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }
                     ?.mapNotNull { file -> readTrack(Uri.fromFile(file), file.nameWithoutExtension, true) }
@@ -151,7 +160,9 @@ class DeviceController(private val context: Context) : AuraWaveController {
         p.prepare()
         p.play()
         val old = mutableLibrary.value
-        mutableLibrary.value = old.copy(recent = (listOf(track) + old.recent.filterNot { it.videoId == track.videoId }).take(50))
+        val updated = old.copy(recent = (listOf(track) + old.recent.filterNot { it.videoId == track.videoId }).take(50))
+        mutableLibrary.value = updated
+        persistVault(updated)
         updatePlayback()
     }
     override fun togglePlay() { player?.let { if (it.isPlaying) it.pause() else it.play() } }
@@ -164,10 +175,20 @@ class DeviceController(private val context: Context) : AuraWaveController {
         val old = mutableLibrary.value
         val favorites = if (old.favorites.any { it.videoId == track.videoId })
             old.favorites.filterNot { it.videoId == track.videoId } else listOf(track) + old.favorites
-        mutableLibrary.value = old.copy(favorites = favorites)
+        val updated = old.copy(favorites = favorites)
+        mutableLibrary.value = updated
+        persistVault(updated)
     }
     override fun downloadOffline(track: Track) {
-        if (!track.isCachedOffline) importAudio(Uri.parse(track.mediaUri))
+        if (track.isCachedOffline) return
+        if (track.mediaUri.isBlank()) {
+            android.widget.Toast.makeText(context, "Chưa có nguồn tải Offline cho bài hát này", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        importAudio(Uri.parse(track.mediaUri))
+    }
+    private fun persistVault(summary: VaultSummary) {
+        scope.launch(Dispatchers.IO) { runCatching { vault.save(summary) } }
     }
     fun close() {
         handler.removeCallbacks(tick)

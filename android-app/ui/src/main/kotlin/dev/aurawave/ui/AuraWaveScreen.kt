@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -66,6 +67,8 @@ interface ScreenActions {
     fun search(query: String)
     fun downloadOffline(track: Track)
     fun toggleFavorite(track: Track)
+    fun importAudio() {}
+    fun importLyrics() {}
 }
 
 private enum class Page { HOME, PLAYER, LYRICS, SEARCH, LIBRARY }
@@ -73,10 +76,11 @@ private enum class Page { HOME, PLAYER, LYRICS, SEARCH, LIBRARY }
 @Composable
 fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
     var page by remember { mutableStateOf(Page.HOME) }
+    var lastTab by remember { mutableStateOf(Page.HOME) }
     var libraryTab by remember { mutableStateOf(0) }
     AuraWaveTheme {
         Box(Modifier.fillMaxSize().background(T.BgDeep)) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 16.dp)) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (page) {
                         Page.HOME -> LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -115,7 +119,7 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
                                 }
                             }
                         }
-                        Page.PLAYER -> NowPlaying(state, actions) { page = Page.LYRICS }
+                        Page.PLAYER -> NowPlaying(state, actions, onClose = { page = lastTab }, openLyrics = { page = Page.LYRICS })
                         Page.LYRICS -> Karaoke(state) { page = Page.PLAYER }
                         Page.SEARCH -> Column {
                             PageTitle("Tìm kiếm", "Tìm bài hát hoặc nghệ sĩ")
@@ -143,7 +147,14 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
                             }
                         }
                         Page.LIBRARY -> Column {
-                            PageTitle("Thư viện Vault", "Bộ sưu tập của bạn")
+                            PageTitle("Thư viện Vault", "AES-256-GCM · Bộ sưu tập của bạn")
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GlassChip("+ Thêm nhạc", false) { actions.importAudio() }
+                                GlassChip("+ Nhập lời LRC", false) { actions.importLyrics() }
+                            }
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("Đã thích", "Offline", "Gần đây", "Tất cả").forEachIndexed { index, label ->
                                     GlassChip(label, libraryTab == index) { libraryTab = index }
@@ -166,11 +177,18 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
                         }
                     }
                 }
-                if (state.current != null && page != Page.PLAYER && page != Page.LYRICS) {
-                    FloatingMiniPlayer(state, actions::togglePlay) { page = Page.PLAYER }
-                }
-                FloatingTabDock(page.name, mapOf("HOME" to "Trang chủ", "SEARCH" to "Tìm kiếm", "LIBRARY" to "Thư viện")) {
-                    page = Page.valueOf(it)
+                if (page != Page.PLAYER && page != Page.LYRICS) {
+                    if (state.current != null) {
+                        FloatingMiniPlayer(state, actions::togglePlay) {
+                            lastTab = page
+                            page = Page.PLAYER
+                        }
+                    }
+                    FloatingTabDock(page.name, mapOf("HOME" to "Trang chủ", "SEARCH" to "Tìm kiếm", "LIBRARY" to "Thư viện")) {
+                        val next = Page.valueOf(it)
+                        lastTab = next
+                        page = next
+                    }
                 }
             }
             LaunchIntro()
@@ -302,28 +320,54 @@ fun FloatingTabDock(selected: String, labels: Map<String, String>, onSelect: (St
 }
 
 @Composable
-private fun NowPlaying(state: ScreenState, actions: ScreenActions, openLyrics: () -> Unit) {
+private fun NowPlaying(
+    state: ScreenState,
+    actions: ScreenActions,
+    onClose: () -> Unit,
+    openLyrics: () -> Unit
+) {
     val track = state.current
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center) {
-        if (track == null) {
-            Text("Chọn một bài hát để phát", color = T.Slate)
-        } else {
-            Artwork(track.coverUrl, Modifier.fillMaxWidth(.85f).aspectRatio(1f))
-            Spacer(Modifier.height(20.dp))
-            Text(track.title, color = T.Pearl, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-            Text(track.artist, color = T.Slate, fontSize = 16.sp)
-            Slider(value = if (state.durationSec > 0) (state.positionSec / state.durationSec).toFloat().coerceIn(0f, 1f) else 0f,
-                onValueChange = { actions.seekTo(it * state.durationSec) })
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = actions::skipPrev) { Icon(Icons.Rounded.SkipPrevious, "Bài trước", tint = T.Pearl) }
-                IconButton(onClick = actions::togglePlay) { Icon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Phát", tint = T.Pearl) }
-                IconButton(onClick = actions::skipNext) { Icon(Icons.Rounded.SkipNext, "Bài tiếp", tint = T.Pearl) }
-                GlassOfflineBtn(track.isCachedOffline) { actions.downloadOffline(track) }
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).background(T.Whisper)
+                    .border(1.dp, T.Border, CircleShape).clickable(onClick = onClose),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.KeyboardArrowDown, "Thu gọn", tint = T.Pearl)
             }
-            GlassChip("Lời Karaoke", false, openLyrics)
-            state.lyrics.lastOrNull { it.timeSec <= state.positionSec }?.let { line ->
-                Text(line.text, Modifier.padding(12.dp), color = T.Slate, fontSize = 14.sp)
+            Text("ĐÀI PHÁT HỢP GU", color = T.Slate, fontSize = 11.sp, letterSpacing = 1.5.sp)
+            if (track != null) GlassOfflineBtn(track.isCachedOffline) { actions.downloadOffline(track) }
+            else Spacer(Modifier.size(36.dp))
+        }
+        Column(
+            Modifier.weight(1f).fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            if (track == null) {
+                Text("Chọn một bài hát để phát", color = T.Slate)
+            } else {
+                Artwork(track.coverUrl, Modifier.fillMaxWidth(.85f).aspectRatio(1f))
+                Spacer(Modifier.height(20.dp))
+                Text(track.title, color = T.Pearl, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, color = T.Slate, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Slider(value = if (state.durationSec > 0) (state.positionSec / state.durationSec).toFloat().coerceIn(0f, 1f) else 0f,
+                    onValueChange = { actions.seekTo(it * state.durationSec) })
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    IconButton(onClick = actions::skipPrev) { Icon(Icons.Rounded.SkipPrevious, "Bài trước", tint = T.Pearl) }
+                    IconButton(onClick = actions::togglePlay) { Icon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Phát", tint = T.Pearl) }
+                    IconButton(onClick = actions::skipNext) { Icon(Icons.Rounded.SkipNext, "Bài tiếp", tint = T.Pearl) }
+                }
+                Spacer(Modifier.height(8.dp))
+                GlassChip("Lời Karaoke", false, openLyrics)
+                state.lyrics.lastOrNull { it.timeSec <= state.positionSec }?.let { line ->
+                    Text(line.text, Modifier.padding(12.dp), color = T.Slate, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
@@ -342,8 +386,7 @@ private fun Karaoke(state: ScreenState, close: () -> Unit) {
             Box(Modifier.alpha(.34f)) { GlassChip("Thu nhỏ", false, close) }
         }
         LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(state.lyrics) { line ->
-                val index = state.lyrics.indexOf(line)
+            itemsIndexed(state.lyrics) { index, line ->
                 val active = state.positionSec >= line.timeSec &&
                     (index == state.lyrics.lastIndex || state.positionSec < state.lyrics[index + 1].timeSec)
                 Text(line.text, color = if (active) T.Mint else T.Slate,
@@ -371,7 +414,8 @@ private fun LaunchIntro() {
             scaleX = scale
             scaleY = scale
         }.background(T.BgDeep)
-            .clickable { visible = false }.semantics { contentDescription = "Bỏ qua mở đầu" },
+            .clickable(enabled = opacity.value >= 0.95f) { visible = false }
+            .semantics { contentDescription = "Bỏ qua mở đầu" },
             contentAlignment = Alignment.Center) {
             Box(Modifier.size(220.dp).blur(24.dp).background(
                 Brush.radialGradient(listOf(T.Mint.copy(alpha = .09f), T.BgDeep))

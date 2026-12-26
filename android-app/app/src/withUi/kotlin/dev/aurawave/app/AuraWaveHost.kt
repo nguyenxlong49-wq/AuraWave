@@ -8,7 +8,11 @@ import dev.aurawave.ui.Track as UiTrack
 private fun CoreTrack.toUi() = UiTrack(videoId, title, artist, album, durationSec, coverUrl, isCachedOffline)
 
 @Composable
-fun AuraWaveHost(controller: DeviceController) {
+fun AuraWaveHost(
+    controller: DeviceController,
+    onImportAudio: () -> Unit = {},
+    onImportLyrics: () -> Unit = {}
+) {
     val library by controller.library.collectAsState()
     val playback by controller.playback.collectAsState()
     val lyrics by controller.lyrics.collectAsState()
@@ -31,6 +35,8 @@ fun AuraWaveHost(controller: DeviceController) {
             override fun search(query: String) { searchText = query }
             override fun downloadOffline(track: UiTrack) { resolve(track)?.let(controller::downloadOffline) }
             override fun toggleFavorite(track: UiTrack) { resolve(track)?.let(controller::toggleFavorite) }
+            override fun importAudio() = onImportAudio()
+            override fun importLyrics() = onImportLyrics()
         }
     }
     AuraWaveScreen(
