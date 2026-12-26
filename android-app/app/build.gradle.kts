@@ -12,17 +12,35 @@ android {
         applicationId = "dev.aurawave.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 23
-        versionName = "2.3"
+        versionCode = 24
+        versionName = "2.4"
+    }
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("AURAWAVE_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("AURAWAVE_KEYSTORE_PASS") ?: ""
+                keyAlias = System.getenv("AURAWAVE_KEY_ALIAS") ?: "aurawave"
+                keyPassword = System.getenv("AURAWAVE_KEY_PASS") ?: ""
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
     }
     buildTypes {
         release {
+            isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            val ksPath = System.getenv("AURAWAVE_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
     buildFeatures { compose = true }

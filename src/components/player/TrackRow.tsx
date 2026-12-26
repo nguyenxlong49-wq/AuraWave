@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Pause, Check, PlusCircle, ArrowDown, Download, LoaderCircle } from 'lucide-react';
+import { Play, Pause, Check, PlusCircle, ArrowDown, Download, LoaderCircle, Trash2 } from 'lucide-react';
 import { Track } from '../../types/music';
 import { prewarmTracks } from '../../lib/api';
 import styles from './TrackRow.module.css';
@@ -13,6 +13,7 @@ interface TrackRowProps {
   isCached: boolean;
   isDownloading: boolean;
   onDownload: (track: Track) => void;
+  onDeleteDownload?: (track: Track) => void;
   onPlay: (track: Track) => void;
   onToggleLike: (track: Track) => void;
 }
@@ -26,6 +27,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
   isCached,
   isDownloading,
   onDownload,
+  onDeleteDownload,
   onPlay,
   onToggleLike,
 }) => {
@@ -101,17 +103,32 @@ export const TrackRow: React.FC<TrackRowProps> = ({
       <div className={styles.actions}>
         <button
           type="button"
-          className={styles.downloadBtn}
-          disabled={isCached || isDownloading}
-          title={isCached ? 'Đã tải Offline' : isDownloading ? 'Đang tải' : 'Tải để nghe Offline'}
-          aria-label={isCached ? 'Đã tải Offline' : 'Tải bài hát'}
+          className={`${styles.downloadBtn} ${isCached ? styles.downloadedBtn : ''}`}
+          disabled={isDownloading}
+          title={
+            isDownloading
+              ? 'Đang tải về ổ cứng...'
+              : isCached
+                ? 'Đã tải Offline · Bấm để xóa khỏi ổ cứng'
+                : 'Tải về ổ cứng nghe Offline'
+          }
+          aria-label={isCached ? 'Xóa bài hát đã tải' : 'Tải bài hát'}
           onClick={(e) => {
             e.stopPropagation();
-            onDownload(track);
+            if (isCached) {
+              onDeleteDownload?.(track);
+            } else {
+              onDownload(track);
+            }
           }}
         >
-          {isDownloading ? <LoaderCircle size={17} className={styles.spinning} /> :
-            isCached ? <Check size={17} /> : <Download size={17} />}
+          {isDownloading ? (
+            <LoaderCircle size={16} className={styles.spinning} />
+          ) : isCached ? (
+            <Trash2 size={15} />
+          ) : (
+            <Download size={16} />
+          )}
         </button>
         <button
           type="button"

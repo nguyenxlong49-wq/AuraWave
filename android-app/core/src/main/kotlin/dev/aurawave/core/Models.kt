@@ -24,5 +24,6 @@ interface AuraWaveController {
     fun skipPrev()
     fun instantSearch(query: String): Flow<SearchSuggestionState>
     fun downloadOffline(track: Track)
+    fun deleteOffline(track: Track)
     fun toggleFavorite(track: Track)
 }

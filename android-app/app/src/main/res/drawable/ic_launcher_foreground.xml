@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle frosted glass orb ring -->
+    <path
+        android:fillColor="#14FFFFFF"
+        android:strokeColor="#30FFFFFF"
+        android:strokeWidth="1.2"
+        android:pathData="M54,26 A28,28 0 1,1 53.99,26 Z" />
+    <!-- 5 Minimal AuraWave Acoustic Bars -->
+    <path
+        android:fillColor="#A8F5F7FA"
+        android:pathData="M37,48.5 A1.6,1.6 0 0,1 40.2,48.5 L40.2,59.5 A1.6,1.6 0 0,1 37,59.5 Z" />
+    <path
+        android:fillColor="#DCF5F7FA"
+        android:pathData="M44.6,42 A1.7,1.7 0 0,1 48,42 L48,66 A1.7,1.7 0 0,1 44.6,66 Z" />
+    <path
+        android:fillColor="#FF6EE7B7"
+        android:pathData="M52.2,35.5 A1.8,1.8 0 0,1 55.8,35.5 L55.8,72.5 A1.8,1.8 0 0,1 52.2,72.5 Z" />
+    <path
+        android:fillColor="#DCF5F7FA"
+        android:pathData="M60,42 A1.7,1.7 0 0,1 63.4,42 L63.4,66 A1.7,1.7 0 0,1 60,66 Z" />
+    <path
+        android:fillColor="#A8F5F7FA"
+        android:pathData="M67.8,48.5 A1.6,1.6 0 0,1 71,48.5 L71,59.5 A1.6,1.6 0 0,1 67.8,59.5 Z" />
+</vector>

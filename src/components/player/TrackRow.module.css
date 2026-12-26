@@ -194,9 +194,23 @@
 }
 
 
-.row { border-radius: var(--radius-md); }
+.row { border-radius: 12px; }
 .thumb { width: 44px; height: 44px; border-radius: 10px; border: var(--border-glass); }
 .title { font-size: 14px; font-weight: 500; }
 .artist { font-size: 12px; }
 .duration { font-family: var(--font-mono); }
-.downloadBtn { background: var(--color-glass-whisper); border: var(--border-glass); }
+.downloadBtn {
+  background: var(--color-glass-whisper);
+  border: var(--border-glass);
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.downloadedBtn {
+  color: var(--color-accent-primary);
+  border-color: rgba(110, 231, 183, 0.28);
+}
+.downloadedBtn:hover,
+.downloadedBtn:focus-visible {
+  color: #f3727f;
+  background: rgba(243, 114, 127, 0.14);
+  border-color: rgba(243, 114, 127, 0.38);
+}

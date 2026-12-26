@@ -294,7 +294,7 @@ export const App: React.FC = () => {
       });
       if (!res.ok) throw new Error('Download failed');
       await refreshCacheList();
-      showToast('Đã tải để nghe Offline');
+      showToast('Đã tải về ổ cứng (Music\\AuraWave) để nghe Offline');
     } catch {
       showToast('Không tải được bài hát. Vui lòng thử lại.');
     } finally {
@@ -303,6 +303,19 @@ export const App: React.FC = () => {
         next.delete(track.videoId);
         return next;
       });
+    }
+  }, [refreshCacheList, showToast]);
+
+  const handleDeleteDownload = useCallback(async (track: Track) => {
+    try {
+      const res = await apiFetch(`/api/cache/${encodeURIComponent(track.videoId)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error('Delete failed');
+      await refreshCacheList();
+      showToast('Đã xóa bài hát đã tải khỏi ổ cứng');
+    } catch {
+      showToast('Không thể xóa bài hát lúc này.');
     }
   }, [refreshCacheList, showToast]);
 
@@ -990,6 +1003,7 @@ export const App: React.FC = () => {
                             isCached={cachedIds.has(track.videoId)}
                             isDownloading={downloadingIds.has(track.videoId)}
                             onDownload={handleDownload}
+                            onDeleteDownload={handleDeleteDownload}
                             onPlay={(t) =>
                               playTrack(t, recommendations.tracks, 'for-you')
                             }
@@ -1033,6 +1047,7 @@ export const App: React.FC = () => {
                               isCached={cachedIds.has(track.videoId)}
                               isDownloading={downloadingIds.has(track.videoId)}
                               onDownload={handleDownload}
+                            onDeleteDownload={handleDeleteDownload}
                               onPlay={(t) => playTrack(t, sec.tracks)}
                             />
                           ))}
@@ -1199,6 +1214,7 @@ export const App: React.FC = () => {
                             isCached={cachedIds.has(track.videoId)}
                             isDownloading={downloadingIds.has(track.videoId)}
                             onDownload={handleDownload}
+                            onDeleteDownload={handleDeleteDownload}
                             onPlay={(t) =>
                               playTrack(
                                 t,
@@ -1296,6 +1312,7 @@ export const App: React.FC = () => {
                               isCached={cachedIds.has(t.videoId)}
                               isDownloading={downloadingIds.has(t.videoId)}
                               onDownload={handleDownload}
+                            onDeleteDownload={handleDeleteDownload}
                               onPlay={(tr) => playTrack(tr, searchResults)}
                               onToggleLike={handleToggleLike}
                             />
@@ -1321,6 +1338,7 @@ export const App: React.FC = () => {
                               isCached={cachedIds.has(t.videoId)}
                               isDownloading={downloadingIds.has(t.videoId)}
                               onDownload={handleDownload}
+                            onDeleteDownload={handleDeleteDownload}
                               onPlay={(tr) => playTrack(tr, searchResults)}
                               onToggleLike={handleToggleLike}
                             />

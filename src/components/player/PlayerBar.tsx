@@ -85,21 +85,26 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
       <div className={styles.left}>
         {currentTrack ? (
           <>
-            <img
-              src={currentTrack.coverUrl}
-              alt={currentTrack.title}
-              className={styles.cover}
-              onClick={() => onToggleRightMode('nowplaying')}
-              title="Mở chế độ Đang phát"
-            />
-            <div className={styles.meta}>
-              <span className={styles.title} title={currentTrack.title}>
-                {currentTrack.title}
-              </span>
-              <span className={styles.artist} title={currentTrack.artist}>
-                {currentTrack.artist}
-              </span>
-            </div>
+            <button
+              type="button"
+              className={styles.trackTrigger}
+              onClick={onToggleImmersiveLyrics}
+              title="Bấm để mở lời bài hát Karaoke"
+            >
+              <img
+                src={currentTrack.coverUrl}
+                alt={currentTrack.title}
+                className={styles.cover}
+              />
+              <div className={styles.meta}>
+                <span className={styles.title} title={currentTrack.title}>
+                  {currentTrack.title}
+                </span>
+                <span className={styles.artist} title={currentTrack.artist}>
+                  {currentTrack.artist}
+                </span>
+              </div>
+            </button>
             <button
               type="button"
               className="aw-icon-btn"

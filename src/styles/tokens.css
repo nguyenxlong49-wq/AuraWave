@@ -1,44 +1,55 @@
 /* ==========================================================================
-   AuraWave Design Tokens — v2 "Spotify × Apple Music"
-   Neutral true-black surfaces (Spotify) + vibrant artwork-driven colour (Apple)
+   AuraWave Design Tokens — v2.3 Minimal Form × Subtle Glassmorphism
+   Matte obsidian surfaces + whisper frosted glass + soft mint-ice accent
    ========================================================================== */
 
 :root {
   /* Surfaces */
-  --color-bg-app: #0A0B0E;
-  --color-bg-sidebar: #101217;
-  --color-bg-canvas: #101217;
-  --color-bg-surface: #181B22;
-  --color-bg-surface-hover: #222630;
-  --color-bg-elevated: #20242C;
-  --color-bg-card: #14171D;
-  --color-bg-card-hover: #1B1F27;
-  --color-bg-row-hover: rgba(255, 255, 255, 0.075);
-  --color-bg-glass: rgba(255, 255, 255, 0.045);
-  --color-bg-glass-player: rgba(16, 18, 23, 0.64);
+  --color-bg-app: #090A0D;
+  --color-bg-sidebar: rgba(16, 18, 24, 0.72);
+  --color-bg-canvas: #0D0F14;
+  --color-bg-surface: rgba(255, 255, 255, 0.05);
+  --color-bg-surface-hover: rgba(255, 255, 255, 0.085);
+  --color-bg-elevated: #171A22;
+  --color-bg-card: rgba(255, 255, 255, 0.035);
+  --color-bg-card-hover: rgba(255, 255, 255, 0.07);
+  --color-bg-row-hover: rgba(255, 255, 255, 0.06);
+  --color-bg-glass: rgba(255, 255, 255, 0.042);
+  --color-bg-glass-player: rgba(14, 16, 22, 0.74);
+
+  /* Minimal × Whisper Glass tokens */
+  --color-minimal-bg-deep: #090A0D;
+  --color-glass-whisper: rgba(255, 255, 255, 0.04);
+  --color-glass-elevated: rgba(255, 255, 255, 0.075);
+  --color-glass-active: rgba(255, 255, 255, 0.13);
+  --blur-whisper: blur(24px) saturate(140%);
+  --blur-dock: blur(30px) saturate(150%);
+  --border-glass: 1px solid rgba(255, 255, 255, 0.08);
+  --surface-pearl: #F5F7FA;
+  --shadow-dock: 0 14px 36px rgba(0, 0, 0, 0.45);
 
   /* Text */
   --color-text-primary: #F5F7FA;
   --color-text-secondary: #9AA1AD;
   --color-text-muted: #626976;
-  --color-text-on-accent: #0A0B0E;
+  --color-text-on-accent: #090A0D;
 
   /* Accent */
   --color-accent-primary: #6EE7B7;
-  --color-accent-hover: #91EBC7;
+  --color-accent-hover: #93F0CA;
   --color-accent-press: #4DB68D;
-  --color-accent-subtle: rgba(110, 231, 183, 0.10);
+  --color-accent-subtle: rgba(110, 231, 183, 0.1);
   --color-accent-violet: #8b5cf6;
   --color-danger: #f3727f;
   --color-warning: #ffa42b;
 
   /* Borders */
-  --color-border-subtle: rgba(255, 255, 255, 0.085);
+  --color-border-subtle: rgba(255, 255, 255, 0.08);
   --color-border-strong: rgba(255, 255, 255, 0.16);
   --color-border-accent: rgba(110, 231, 183, 0.35);
 
   /* Dynamic artwork colour (updated at runtime) */
-  --dyn-rgb: 83, 83, 83;
+  --dyn-rgb: 56, 86, 82;
 
   /* Spacing */
   --space-xs: 4px;
@@ -50,10 +61,10 @@
   --space-3xl: 48px;
 
   /* Radii */
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
   --radius-xl: 20px;
   --radius-full: 9999px;
 
@@ -72,26 +83,14 @@
   --text-hero: 76px;
 
   /* Effects */
-  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.5);
-  --shadow-cover: 0 4px 60px rgba(0, 0, 0, 0.55);
-  --shadow-menu: 0 16px 24px rgba(0, 0, 0, 0.3), 0 6px 8px rgba(0, 0, 0, 0.2);
-  --ease-out: cubic-bezier(0.3, 0, 0, 1);
+  --shadow-card: 0 10px 28px rgba(0, 0, 0, 0.42);
+  --shadow-cover: 0 8px 48px rgba(0, 0, 0, 0.55);
+  --shadow-menu: 0 18px 36px rgba(0, 0, 0, 0.45), 0 6px 12px rgba(0, 0, 0, 0.25);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
   /* Layout */
-  --titlebar-height: 64px;
-  --library-width: 300px;
-  --right-panel-width: 340px;
-  --playerbar-height: 80px;
-}
-
-:root {
-  --color-minimal-bg-deep: #0A0B0E;
-  --color-glass-whisper: rgba(255, 255, 255, 0.045);
-  --color-glass-elevated: rgba(255, 255, 255, 0.075);
-  --color-glass-active: rgba(255, 255, 255, 0.14);
-  --blur-whisper: blur(24px) saturate(135%);
-  --blur-dock: blur(30px) saturate(145%);
-  --border-glass: 1px solid var(--color-border-subtle);
-  --surface-pearl: #E5E8EE;
-  --shadow-dock: 0 12px 32px rgba(0, 0, 0, 0.36);
+  --titlebar-height: 62px;
+  --library-width: 292px;
+  --right-panel-width: 336px;
+  --playerbar-height: 78px;
 }

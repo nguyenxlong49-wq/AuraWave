@@ -1,40 +1,70 @@
 .playerBar {
+  margin: 6px 10px 10px;
+  padding: 0 18px;
   height: var(--playerbar-height);
-  padding: 0 16px;
   display: grid;
   grid-template-columns: minmax(220px, 30%) minmax(360px, 40%) minmax(220px, 30%);
   align-items: center;
-  background: var(--color-bg-app);
+  border-radius: 20px;
+  background: rgba(14, 16, 22, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(30px) saturate(150%);
+  -webkit-backdrop-filter: blur(30px) saturate(150%);
   flex-shrink: 0;
 }
 
 .left {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
 }
 
+.trackTrigger {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 5px 10px 5px 5px;
+  margin-left: -5px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.14s ease;
+}
+
+.trackTrigger:hover {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+.trackTrigger:active {
+  transform: scale(0.985);
+}
+
 .cover {
-  width: 56px;
-  height: 56px;
-  border-radius: 4px;
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
   object-fit: cover;
   background: var(--color-bg-elevated);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42);
   flex-shrink: 0;
-  cursor: pointer;
 }
 
 .meta {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 500;
   color: var(--color-text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -63,37 +93,39 @@
 }
 
 .playCircle {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
-  background: var(--color-text-primary);
-  color: var(--color-text-on-accent);
+  background: rgba(245, 247, 250, 0.94);
+  color: #090a0d;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.12s ease, background-color 0.12s ease;
+  transition: transform 0.14s ease, background-color 0.14s ease;
 }
 
 .playCircle:hover {
   transform: scale(1.06);
-  background: #f2f2f2;
+  background: #ffffff;
 }
 
 .playCircle:active {
-  transform: scale(0.96);
+  transform: scale(0.95);
 }
 
 .timeline {
   width: 100%;
-  max-width: 580px;
+  max-width: 560px;
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
 .timeText {
+  font-family: var(--font-mono);
   font-size: 11px;
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
   min-width: 34px;
   text-align: center;
@@ -109,17 +141,3 @@
 .volSlider {
   width: 96px;
 }
-
-
-.playerBar {
-  margin: 8px 12px 12px;
-  padding: 0 16px;
-  height: var(--playerbar-height);
-  border-radius: 18px;
-  background: var(--color-bg-glass-player);
-  border: 1px solid var(--color-border-strong);
-  box-shadow: var(--shadow-dock);
-  backdrop-filter: var(--blur-dock);
-}
-.playCircle { background: var(--surface-pearl); color: var(--color-bg-app); }
-.timeText { font-family: var(--font-mono); }

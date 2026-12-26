@@ -446,10 +446,34 @@ async fn api_download(State(state): State<SharedState>, Json(track): Json<TrackM
     if original_id.len() != 11 || original_id != track.video_id {
         return StatusCode::BAD_REQUEST.into_response();
     }
+    let meta_for_export = track.clone();
     match stream::ensure_full_file_cached(state, track.video_id.clone(), track, None).await {
-        Some(_) => Json(json!({ "cached": true })).into_response(),
+        Some(cached_path) => {
+            let exported = stream::export_track_to_user_music_dir(
+                &meta_for_export.video_id,
+                &meta_for_export,
+                &cached_path,
+            );
+            Json(json!({
+                "cached": true,
+                "savedToMusicFolder": exported.is_some()
+            }))
+            .into_response()
+        }
         None => (StatusCode::BAD_GATEWAY, Json(json!({ "error": "Download failed" }))).into_response(),
     }
+}
+
+async fn api_delete_cache(
+    State(state): State<SharedState>,
+    AxumPath(raw_id): AxumPath<String>,
+) -> impl IntoResponse {
+    let video_id = sanitize_video_id(&raw_id);
+    if video_id.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false }))).into_response();
+    }
+    let deleted = stream::delete_cached_track(&state, &video_id);
+    Json(json!({ "ok": true, "deleted": deleted })).into_response()
 }
 
 async fn api_search(
@@ -833,7 +857,7 @@ async fn main() {
                 || s == "http://127.0.0.1:5173"
                 || s == "http://localhost:5173"
         }))
-        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+        .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
         .allow_headers([
             header::CONTENT_TYPE,
             header::RANGE,
@@ -858,6 +882,7 @@ async fn main() {
         .route("/api/suggest-tracks", get(api_suggest_tracks))
         .route("/api/prewarm", post(api_prewarm))
         .route("/api/cache", get(api_cache))
+        .route("/api/cache/:video_id", axum::routing::delete(api_delete_cache))
         .route("/api/img", get(api_img))
         .route("/api/stream/:video_id", get(api_stream))
         .route("/api/lyrics", get(api_lyrics))

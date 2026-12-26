@@ -121,8 +121,41 @@
 }
 
 
-.card { border: var(--border-glass); border-radius: var(--radius-lg); background: var(--color-glass-whisper); }
-.card:hover { background: var(--color-glass-elevated); }
-.coverWrap { border-radius: var(--radius-md); box-shadow: none; }
-.playFab { background: var(--surface-pearl); color: var(--color-bg-app); }
+.card {
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.032);
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s var(--ease-out);
+}
+.card:hover {
+  background: rgba(255, 255, 255, 0.068);
+  border-color: rgba(255, 255, 255, 0.12);
+  transform: translateY(-2px);
+}
+.coverWrap {
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.36);
+}
+.downloadFab {
+  background: rgba(10, 11, 14, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(14px);
+}
+.downloadFabCached {
+  opacity: 1;
+  color: var(--color-accent-primary);
+  border-color: rgba(110, 231, 183, 0.3);
+}
+.downloadFabCached:hover {
+  color: #f3727f;
+  background: rgba(243, 114, 127, 0.18);
+  border-color: rgba(243, 114, 127, 0.45);
+}
+.playFab {
+  background: rgba(245, 247, 250, 0.94);
+  color: #090a0d;
+  width: 44px;
+  height: 44px;
+}
 .reasonTag { color: var(--color-accent-primary); }

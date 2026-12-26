@@ -17,11 +17,13 @@ fun AuraWaveHost(
     val playback by controller.playback.collectAsState()
     val lyrics by controller.lyrics.collectAsState()
     val chart by controller.chart.collectAsState()
+    val downloadingIds by controller.downloading.collectAsState()
     var searchText by remember { mutableStateOf("") }
     val results by remember(searchText, library) { controller.instantSearch(searchText) }
         .collectAsState(initial = dev.aurawave.core.SearchSuggestionState(searchText))
     val all = (library.offline + library.favorites + library.recent + results.tracks + chart).distinctBy { it.videoId }
     fun resolve(track: UiTrack) = all.firstOrNull { it.videoId == track.videoId }
+
     val actions = remember(controller, all) {
         object : ScreenActions {
             override fun playTrack(track: UiTrack, queue: List<UiTrack>) {
@@ -34,21 +36,35 @@ fun AuraWaveHost(
             override fun skipPrev() = controller.skipPrev()
             override fun search(query: String) { searchText = query }
             override fun downloadOffline(track: UiTrack) { resolve(track)?.let(controller::downloadOffline) }
+            override fun deleteOffline(track: UiTrack) { resolve(track)?.let(controller::deleteOffline) }
             override fun toggleFavorite(track: UiTrack) { resolve(track)?.let(controller::toggleFavorite) }
             override fun importAudio() = onImportAudio()
             override fun importLyrics() = onImportLyrics()
         }
     }
+
+    val tastePool = (library.favorites + library.recent + chart.take(4))
+        .distinctBy { it.videoId }
+        .take(6)
+        .map { it.toUi() }
+
     AuraWaveScreen(
         ScreenState(
-            current = playback.track?.toUi(), playing = playback.playing,
-            positionSec = playback.positionSec, durationSec = playback.durationSec,
+            current = playback.track?.toUi(),
+            playing = playback.playing,
+            positionSec = playback.positionSec,
+            durationSec = playback.durationSec,
             lyrics = lyrics.map { dev.aurawave.ui.LyricLine(it.timeSec, it.text) },
             trendingVn = chart.map { it.toUi() },
-            taste = (library.favorites + library.recent).distinctBy { it.videoId }.take(6).map { it.toUi() },
-            home = listOf(TasteSection("Nhạc trên thiết bị", library.offline.map { it.toUi() })),
+            taste = tastePool,
+            home = listOf(TasteSection("Lưu sẵn trên thiết bị", library.offline.map { it.toUi() })),
             search = SearchSuggestionState(searchText, results.tracks.map { it.toUi() }, results.keywords),
-            vault = VaultSummary(library.favorites.map { it.toUi() }, library.offline.map { it.toUi() }, library.recent.map { it.toUi() })
+            vault = VaultSummary(
+                library.favorites.map { it.toUi() },
+                library.offline.map { it.toUi() },
+                library.recent.map { it.toUi() }
+            ),
+            downloadingIds = downloadingIds
         ),
         actions
     )

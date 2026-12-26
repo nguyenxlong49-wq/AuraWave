@@ -50,6 +50,70 @@ pub fn write_cache_entry(state: &SharedState, video_id: &str, meta: &TrackMeta, 
     let _ = state.vault.put_encrypted("cache_index", &idx);
 }
 
+fn sanitize_filename_component(raw: &str, max_len: usize) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => ' ',
+            c if c.is_control() => ' ',
+            _ => c,
+        })
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    collapsed.chars().take(max_len).collect()
+}
+
+pub fn user_music_export_dir() -> Option<PathBuf> {
+    let home = std::env::var("USERPROFILE").ok().filter(|s| !s.trim().is_empty())?;
+    let dir = PathBuf::from(home).join("Music").join("AuraWave");
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir)
+}
+
+pub fn export_track_to_user_music_dir(video_id: &str, meta: &TrackMeta, cached_file: &Path) -> Option<PathBuf> {
+    let dir = user_music_export_dir()?;
+    let ext = cached_file.extension().and_then(|e| e.to_str()).unwrap_or("m4a");
+    let title = sanitize_filename_component(&meta.title, 72);
+    let artist = sanitize_filename_component(&meta.artist, 48);
+    let base = if artist.is_empty() {
+        format!("{} [{}].{}", if title.is_empty() { video_id } else { &title }, video_id, ext)
+    } else {
+        format!("{} - {} [{}].{}", if title.is_empty() { video_id } else { &title }, artist, video_id, ext)
+    };
+    let dest = dir.join(base);
+    let _ = std::fs::copy(cached_file, &dest);
+    Some(dest)
+}
+
+pub fn delete_cached_track(state: &SharedState, video_id: &str) -> bool {
+    let mut removed = false;
+    let mut idx = read_cache_index(state);
+    if let Some(entry) = idx.remove(video_id) {
+        let _ = std::fs::remove_file(&entry.file_path);
+        removed = true;
+        let _ = state.vault.put_encrypted("cache_index", &idx);
+    }
+    for ext in ["m4a", "webm", "part"] {
+        let p = state.cache_audio_dir.join(format!("{}.{}", video_id, ext));
+        if p.exists() && std::fs::remove_file(&p).is_ok() {
+            removed = true;
+        }
+    }
+    // Also remove user-visible export copy in %USERPROFILE%\Music\AuraWave\*[<video_id>].*
+    if let Some(music_dir) = user_music_export_dir() {
+        let marker = format!("[{}]", video_id);
+        if let Ok(entries) = std::fs::read_dir(&music_dir) {
+            for ent in entries.flatten() {
+                let name = ent.file_name().to_string_lossy().to_string();
+                if name.contains(&marker) && std::fs::remove_file(ent.path()).is_ok() {
+                    removed = true;
+                }
+            }
+        }
+    }
+    removed
+}
+
 fn get_cached_file(state: &SharedState, video_id: &str) -> Option<(PathBuf, u64)> {
     let idx = read_cache_index(state);
     if let Some(entry) = idx.get(video_id) {

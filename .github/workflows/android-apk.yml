@@ -31,12 +31,28 @@ jobs:
         working-directory: android-app
         run: gradle testDebugUnitTest --stacktrace
 
-      - name: Build installable Debug APK & verify R8 Release APK
-        working-directory: android-app
+      - name: Generate Release Signing Keystore (v2/v3 Play Protect compatible, non-debuggable)
         run: |
-          gradle assembleDebug assembleRelease --stacktrace
+          keytool -genkeypair -v \
+            -keystore /tmp/aurawave-release.p12 \
+            -storetype PKCS12 \
+            -alias aurawave \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "AuraWaveRelease2026!" \
+            -keypass "AuraWaveRelease2026!" \
+            -dname "CN=AuraWave Music, OU=Personal, O=AuraWave, L=Ho Chi Minh, C=VN"
+
+      - name: Build Release-Signed R8 APK (Play Protect compatible)
+        working-directory: android-app
+        env:
+          AURAWAVE_KEYSTORE_PATH: /tmp/aurawave-release.p12
+          AURAWAVE_KEYSTORE_PASS: AuraWaveRelease2026!
+          AURAWAVE_KEY_ALIAS: aurawave
+          AURAWAVE_KEY_PASS: AuraWaveRelease2026!
+        run: |
+          gradle assembleRelease --stacktrace
           mkdir -p ../release
-          cp app/build/outputs/apk/debug/app-debug.apk ../release/AuraWave-MinimalGlass-Android.apk
+          cp app/build/outputs/apk/release/app-release.apk ../release/AuraWave-MinimalGlass-Android.apk
           ls -lh ../release/AuraWave-MinimalGlass-Android.apk
 
       - name: Upload AuraWave-MinimalGlass-Android.apk

@@ -42,9 +42,10 @@ fun AuraWaveTheme(content: @Composable () -> Unit) {
 fun GlassSurface(
     modifier: Modifier = Modifier,
     active: Boolean = false,
+    cornerRadius: androidx.compose.ui.unit.Dp = 16.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier.background(if (active) MinimalGlassTokens.Active else MinimalGlassTokens.Whisper, shape)
             .border(1.dp, if (active) MinimalGlassTokens.Specular else MinimalGlassTokens.Border, shape),
