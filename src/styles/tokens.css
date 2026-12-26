@@ -5,37 +5,37 @@
 
 :root {
   /* Surfaces */
-  --color-bg-app: #000000;
-  --color-bg-sidebar: #121212;
-  --color-bg-canvas: #121212;
-  --color-bg-surface: #1f1f1f;
-  --color-bg-surface-hover: #2a2a2a;
-  --color-bg-elevated: #282828;
-  --color-bg-card: #181818;
-  --color-bg-card-hover: #232323;
-  --color-bg-row-hover: rgba(255, 255, 255, 0.1);
-  --color-bg-glass: rgba(18, 18, 18, 0.72);
-  --color-bg-glass-player: rgba(0, 0, 0, 0.92);
+  --color-bg-app: #0A0B0E;
+  --color-bg-sidebar: #101217;
+  --color-bg-canvas: #101217;
+  --color-bg-surface: #181B22;
+  --color-bg-surface-hover: #222630;
+  --color-bg-elevated: #20242C;
+  --color-bg-card: #14171D;
+  --color-bg-card-hover: #1B1F27;
+  --color-bg-row-hover: rgba(255, 255, 255, 0.075);
+  --color-bg-glass: rgba(255, 255, 255, 0.045);
+  --color-bg-glass-player: rgba(16, 18, 23, 0.64);
 
   /* Text */
-  --color-text-primary: #ffffff;
-  --color-text-secondary: #b3b3b3;
-  --color-text-muted: #7c7c7c;
-  --color-text-on-accent: #000000;
+  --color-text-primary: #F5F7FA;
+  --color-text-secondary: #9AA1AD;
+  --color-text-muted: #626976;
+  --color-text-on-accent: #0A0B0E;
 
   /* Accent */
-  --color-accent-primary: #1ed760;
-  --color-accent-hover: #3be477;
-  --color-accent-press: #169c46;
-  --color-accent-subtle: rgba(30, 215, 96, 0.14);
+  --color-accent-primary: #6EE7B7;
+  --color-accent-hover: #91EBC7;
+  --color-accent-press: #4DB68D;
+  --color-accent-subtle: rgba(110, 231, 183, 0.10);
   --color-accent-violet: #8b5cf6;
   --color-danger: #f3727f;
   --color-warning: #ffa42b;
 
   /* Borders */
-  --color-border-subtle: rgba(255, 255, 255, 0.07);
+  --color-border-subtle: rgba(255, 255, 255, 0.085);
   --color-border-strong: rgba(255, 255, 255, 0.16);
-  --color-border-accent: rgba(30, 215, 96, 0.5);
+  --color-border-accent: rgba(110, 231, 183, 0.35);
 
   /* Dynamic artwork colour (updated at runtime) */
   --dyn-rgb: 83, 83, 83;
@@ -82,4 +82,16 @@
   --library-width: 300px;
   --right-panel-width: 340px;
   --playerbar-height: 80px;
+}
+
+:root {
+  --color-minimal-bg-deep: #0A0B0E;
+  --color-glass-whisper: rgba(255, 255, 255, 0.045);
+  --color-glass-elevated: rgba(255, 255, 255, 0.075);
+  --color-glass-active: rgba(255, 255, 255, 0.14);
+  --blur-whisper: blur(24px) saturate(135%);
+  --blur-dock: blur(30px) saturate(145%);
+  --border-glass: 1px solid var(--color-border-subtle);
+  --surface-pearl: #E5E8EE;
+  --shadow-dock: 0 12px 32px rgba(0, 0, 0, 0.36);
 }

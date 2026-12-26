@@ -29,7 +29,7 @@
   height: 32px;
   border-radius: 50%;
   background: var(--color-accent-primary);
-  color: #000000;
+  color: var(--color-text-on-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -37,10 +37,10 @@
 }
 
 .brandName {
-  font-weight: 800;
+  font-weight: 600;
   font-size: 16px;
   letter-spacing: -0.02em;
-  color: #ffffff;
+  color: var(--color-text-primary);
 }
 
 .navGroup {
@@ -63,8 +63,8 @@
 }
 
 .historyBtn:hover:not(:disabled) {
-  background: #1f1f1f;
-  color: #ffffff;
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
 }
 
 .historyBtn:disabled {
@@ -95,12 +95,12 @@
 
 .homeBtn:hover {
   background: var(--color-bg-surface-hover);
-  color: #ffffff;
+  color: var(--color-text-primary);
   transform: scale(1.04);
 }
 
 .homeBtnActive {
-  color: #ffffff;
+  color: var(--color-text-primary);
 }
 
 .right {
@@ -120,9 +120,9 @@
   padding: 0 14px;
   border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
+  color: var(--color-text-primary);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
   transition: background-color 0.15s ease, transform 0.12s ease;
@@ -135,7 +135,7 @@
 
 .singPillActive {
   background: var(--color-accent-primary);
-  color: #000000;
+  color: var(--color-text-on-accent);
 }
 
 .singPillActive:hover {
@@ -162,10 +162,10 @@
 
 .winBtn:hover {
   background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+  color: var(--color-text-primary);
 }
 
 .winClose:hover {
   background: #e81123;
-  color: #ffffff;
+  color: var(--color-text-primary);
 }

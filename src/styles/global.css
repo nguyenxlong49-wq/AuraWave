@@ -151,7 +151,7 @@ html:not([data-aw-launched='true']) .aw-workspace {
 .aw-eq--paused span { animation-play-state: paused; }
 
 .aw-skeleton {
-  background: linear-gradient(90deg, #1d1d1d 0%, #2a2a2a 50%, #1d1d1d 100%);
+  background: linear-gradient(90deg, #1d1d1d 0%, var(--color-bg-surface-hover) 50%, #1d1d1d 100%);
   background-size: 800px 100%;
   animation: aw-shimmer 1.4s linear infinite;
   border-radius: var(--radius-sm);
@@ -177,7 +177,7 @@ html:not([data-aw-launched='true']) .aw-workspace {
   border-radius: 999px;
   background: linear-gradient(
     to right,
-    var(--range-fill, #ffffff) var(--pct),
+    var(--range-fill, var(--color-text-primary)) var(--pct),
     var(--range-track, rgba(255, 255, 255, 0.3)) var(--pct)
   );
 }
@@ -188,7 +188,7 @@ html:not([data-aw-launched='true']) .aw-workspace {
   height: 12px;
   margin-top: -4px;
   border-radius: 50%;
-  background: #ffffff;
+  background: var(--color-text-primary);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
   opacity: 0;
   transition: opacity 0.12s ease;
@@ -274,7 +274,7 @@ html:not([data-aw-launched='true']) .aw-workspace {
   left: 50%;
   bottom: calc(var(--playerbar-height) + 24px);
   transform: translateX(-50%);
-  background: #ffffff;
+  background: var(--color-text-primary);
   color: #000;
   font-weight: 600;
   padding: 10px 18px;
@@ -288,4 +288,18 @@ html:not([data-aw-launched='true']) .aw-workspace {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+
+.aw-panel {
+  background: var(--color-bg-canvas);
+  border: var(--border-glass);
+  border-radius: var(--radius-lg);
+}
+button:focus-visible, input:focus-visible, [role="button"]:focus-visible {
+  outline: 2px solid var(--color-accent-primary);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .aw-skeleton, .aw-eq span { animation: none; }
 }
