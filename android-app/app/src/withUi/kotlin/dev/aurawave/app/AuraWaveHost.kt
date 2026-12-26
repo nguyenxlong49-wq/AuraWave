@@ -12,10 +12,11 @@ fun AuraWaveHost(controller: DeviceController) {
     val library by controller.library.collectAsState()
     val playback by controller.playback.collectAsState()
     val lyrics by controller.lyrics.collectAsState()
+    val chart by controller.chart.collectAsState()
     var searchText by remember { mutableStateOf("") }
     val results by remember(searchText, library) { controller.instantSearch(searchText) }
         .collectAsState(initial = dev.aurawave.core.SearchSuggestionState(searchText))
-    val all = (library.offline + library.favorites + library.recent + results.tracks).distinctBy { it.videoId }
+    val all = (library.offline + library.favorites + library.recent + results.tracks + chart).distinctBy { it.videoId }
     fun resolve(track: UiTrack) = all.firstOrNull { it.videoId == track.videoId }
     val actions = remember(controller, all) {
         object : ScreenActions {
@@ -37,6 +38,8 @@ fun AuraWaveHost(controller: DeviceController) {
             current = playback.track?.toUi(), playing = playback.playing,
             positionSec = playback.positionSec, durationSec = playback.durationSec,
             lyrics = lyrics.map { dev.aurawave.ui.LyricLine(it.timeSec, it.text) },
+            trendingVn = chart.map { it.toUi() },
+            taste = (library.favorites + library.recent).distinctBy { it.videoId }.take(6).map { it.toUi() },
             home = listOf(TasteSection("Nhạc trên thiết bị", library.offline.map { it.toUi() })),
             search = SearchSuggestionState(searchText, results.tracks.map { it.toUi() }, results.keywords),
             vault = VaultSummary(library.favorites.map { it.toUi() }, library.offline.map { it.toUi() }, library.recent.map { it.toUi() })

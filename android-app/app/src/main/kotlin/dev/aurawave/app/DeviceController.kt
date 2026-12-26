@@ -24,6 +24,8 @@ class DeviceController(private val context: Context) : AuraWaveController {
     private val mutableLibrary = MutableStateFlow(VaultSummary())
     private val mutableLyrics = MutableStateFlow<List<LyricLine>>(emptyList())
     val lyrics = mutableLyrics.asStateFlow()
+    private val mutableChart = MutableStateFlow<List<Track>>(emptyList())
+    val chart = mutableChart.asStateFlow()
     private val lyricsByTrack = mutableMapOf<String, List<LyricLine>>()
     private val lyricRequests = mutableSetOf<String>()
     override val playback = mutablePlayback.asStateFlow()
@@ -44,6 +46,11 @@ class DeviceController(private val context: Context) : AuraWaveController {
         override fun onEvents(player: Player, events: Player.Events) { updatePlayback() }
     }
     init {
+        scope.launch {
+            val chartTracks = ChartMetadataClient.vietnam()
+            chartTracks.forEach { tracks[it.videoId] = it }
+            mutableChart.value = chartTracks
+        }
         future.addListener({
             runCatching { future.get() }.getOrNull()?.let {
                 player = it
@@ -129,8 +136,12 @@ class DeviceController(private val context: Context) : AuraWaveController {
         }
     }
     override fun playTrack(track: Track, queue: List<Track>) {
+        if (track.mediaUri.isBlank()) {
+            android.widget.Toast.makeText(context, "Bài hát chưa có nguồn phát được cấp phép", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         val p = player ?: return
-        val list = queue.ifEmpty { listOf(track) }.distinctBy { it.videoId }
+        val list = queue.filter { it.mediaUri.isNotBlank() }.ifEmpty { listOf(track) }.distinctBy { it.videoId }
         list.forEach { tracks[it.videoId] = it }
         val items = list.map {
             MediaItem.Builder().setMediaId(it.videoId).setUri(it.mediaUri)
