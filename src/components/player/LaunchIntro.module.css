@@ -1,0 +1,277 @@
+.veil {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(
+      340px 260px at 50% 44%,
+      rgba(110, 231, 183, 0.085) 0%,
+      rgba(245, 247, 250, 0.025) 48%,
+      rgba(10, 11, 14, 0) 100%
+    ),
+    rgba(10, 11, 14, 0.86);
+  backdrop-filter: blur(34px) saturate(140%);
+  -webkit-backdrop-filter: blur(34px) saturate(140%);
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.56s cubic-bezier(0.22, 1, 0.36, 1),
+    backdrop-filter 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.veilExiting {
+  opacity: 0;
+  transform: scale(1.035);
+  backdrop-filter: blur(0px) saturate(100%);
+  -webkit-backdrop-filter: blur(0px) saturate(100%);
+  pointer-events: none;
+}
+
+.dragStrip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 140px;
+  height: 38px;
+  -webkit-app-region: drag;
+}
+
+.centerStage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  animation: awIntroStageIn 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.orbAnchor {
+  position: relative;
+  width: 82px;
+  height: 82px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rippleRing,
+.rippleRingDelayed {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  pointer-events: none;
+  animation: awIntroRipple 1.9s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.rippleRingDelayed {
+  border-color: rgba(110, 231, 183, 0.16);
+  animation-delay: 0.45s;
+}
+
+.glassOrb {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.085) 0%,
+    rgba(255, 255, 255, 0.03) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.46),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(26px);
+  -webkit-backdrop-filter: blur(26px);
+}
+
+.waveBars {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4.5px;
+  height: 28px;
+}
+
+.bar {
+  width: 2.2px;
+  border-radius: 999px;
+  background: rgba(245, 247, 250, 0.88);
+  transform-origin: center;
+  animation: awIntroWave 1.05s ease-in-out infinite;
+}
+
+.bar1 {
+  height: 11px;
+  opacity: 0.58;
+  animation-delay: 0s;
+}
+
+.bar2 {
+  height: 19px;
+  opacity: 0.84;
+  animation-delay: 0.12s;
+}
+
+.barCenter {
+  height: 26px;
+  background: #6ee7b7;
+  box-shadow: 0 0 12px rgba(110, 231, 183, 0.38);
+  animation-delay: 0.24s;
+}
+
+.bar4 {
+  height: 18px;
+  opacity: 0.84;
+  animation-delay: 0.36s;
+}
+
+.bar5 {
+  height: 10px;
+  opacity: 0.58;
+  animation-delay: 0.48s;
+}
+
+.brandBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.wordmark {
+  font-family: var(--font-sans);
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: 0.32em;
+  padding-left: 0.32em;
+  color: #f5f7fa;
+  animation: awIntroTextIn 0.6s 0.08s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.hairlineTrack {
+  width: 116px;
+  height: 1.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  position: relative;
+}
+
+.hairlineSweep {
+  width: 52%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(245, 247, 250, 0) 0%,
+    rgba(245, 247, 250, 0.85) 55%,
+    #6ee7b7 100%
+  );
+  animation: awIntroSweep 1.15s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+.statusCapsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 13px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.042);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #9aa1ad;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  animation: awIntroTextIn 0.64s 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.statusDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: #6ee7b7;
+  box-shadow: 0 0 8px rgba(110, 231, 183, 0.6);
+}
+
+@keyframes awIntroStageIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes awIntroTextIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 7px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes awIntroRipple {
+  0% {
+    opacity: 0.62;
+    transform: scale(0.94);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.68);
+  }
+}
+
+@keyframes awIntroWave {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1.08);
+  }
+}
+
+@keyframes awIntroSweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .veil {
+    transition: opacity 0.24s ease;
+    transform: none;
+  }
+  .veilExiting {
+    transform: none;
+  }
+  .centerStage,
+  .wordmark,
+  .statusCapsule,
+  .rippleRing,
+  .rippleRingDelayed,
+  .bar,
+  .hairlineSweep {
+    animation: none;
+  }
+}

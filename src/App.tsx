@@ -29,6 +29,7 @@ import { TrackCard } from './components/player/TrackCard';
 import { TrackRow } from './components/player/TrackRow';
 import { LyricsPanel } from './components/player/LyricsPanel';
 import { ImmersiveLyrics } from './components/player/ImmersiveLyrics';
+import { LaunchIntro } from './components/player/LaunchIntro';
 import { PlayerBar } from './components/player/PlayerBar';
 import { CoverTile } from './components/ui/CoverTile';
 import styles from './App.module.css';
@@ -774,6 +775,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="aw-app-shell">
+      <LaunchIntro isReady={vaultReady && !homeLoading} />
       <TitleBar
         isHome={activeView.kind === 'home'}
         canGoBack={navIndex > 0}

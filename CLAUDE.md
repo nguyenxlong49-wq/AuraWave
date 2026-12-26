@@ -1,16 +1,11 @@
-# CLAUDE.md — AuraWave Windows Music Player & Figma MCP Rules
+# CLAUDE.md — AuraWave Multi-Agent Rules, Skills & Design System Entry Point
 
-See [DESIGN_SYSTEM_RULES.md](./DESIGN_SYSTEM_RULES.md) for the complete Design System architecture, CSS Custom Property tokens (`src/styles/tokens.css`), React + CSS Modules component library (`src/components/ui/` and `src/components/player/`), `lucide-react` icon rules, and 1:1 Figma MCP synchronization rules for Figma file `bQ449Gs3dHflIZRZ9qkeQP`.
-
-## Quick Commands (Windows PowerShell)
-
-- `npm run dev` — Launch Full-Track Audio Server (`127.0.0.1:47831`), Vite HMR (`127.0.0.1:5173`), and Frameless Electron Windows App.
-- `npm run build` — Typecheck, build production UI (`dist/`), and compile the native Rust audio backend (`electron/aurawave-server.exe`).
-- `npm start` (or double-click `Start-AuraWave.bat`) — Launch standalone AuraWave Windows Desktop App.
-
-## Key Invariants
-
-1. **Design Tokens First:** Reference `var(--color-*)`, `var(--space-*)`, and `var(--radius-*)` from `src/styles/tokens.css`; never hardcode raw hex values inside `*.module.css`.
-2. **Typography:** `Inter` (`--font-sans`) for UI text; `--font-mono` for timestamps, track durations, and keyboard shortcuts.
-3. **Icons:** `lucide-react` in code; `figma.createNodeFromSvg()` with explicit SVG `width`, `height`, `viewBox`, and hex strokes in Figma (`use_figma`).
-4. **Audio Engine:** Stream full-length tracks through `/api/stream/:videoId` (HTTP 206 Range + local `cache/audio/` storage) and synced `.lrc` Karaoke lyrics through `/api/lyrics` (LRCLIB).
+1. **Multi-Agent Constitution & Branch Ownership:** Read **[AGENTS.md](./AGENTS.md)** and **[AGENT_TASK_BOARD.md](./AGENT_TASK_BOARD.md)** FIRST before running any command or editing any file. Every agent (`Qwen 3.7`, `Luna 6`, `Sonnet 5.6`, `Antigravity`) must stay on its dedicated branch and owned directories.
+2. **Workspace Rules (`.agents/rules/`):**
+   - [`.agents/rules/minimal-glass-design.md`](./.agents/rules/minimal-glass-design.md) — Minimal Form × Subtle Glassmorphism v2.3 tokens (`#0A0B0E`, `blur(24px–30px)`, `1px` specular borders, `#6EE7B7` mint-ice micro-accent).
+   - [`.agents/rules/branch-and-security-guard.md`](./.agents/rules/branch-and-security-guard.md) — Git branch isolation, OWASP MASVS v2.1 / MASTG encryption & obfuscation gates, and standalone `AuraWave.exe` / `.apk` build requirements.
+3. **Workspace Skills (`.agents/skills/`):**
+   - [`.agents/skills/android-apk-builder/SKILL.md`](./.agents/skills/android-apk-builder/SKILL.md) — Android `.apk` engine, Media3 audio, Innertube/LRCLIB, Offline `0ms` cache, and AndroidKeyStore `AES-256-GCM` Vault.
+   - [`.agents/skills/minimal-glass-ui-sync/SKILL.md`](./.agents/skills/minimal-glass-ui-sync/SKILL.md) — Figma `bQ449Gs3dHflIZRZ9qkeQP?node-id=26-262` (`MinimalGlass/*`) 1:1 translation for Android (`Luna 6`) & Windows (`Sonnet 5.6`).
+   - [`.agents/skills/app-launch-motion/SKILL.md`](./.agents/skills/app-launch-motion/SKILL.md) — Minimal × Whisper Glass App Launch Intro choreography (`src/components/player/LaunchIntro.tsx`).
+4. **Legacy & Desktop Reference:** See [DESIGN_SYSTEM_RULES.md](./DESIGN_SYSTEM_RULES.md) for Electron frameless window drag regions (`-webkit-app-region`) and React + CSS Modules conventions.

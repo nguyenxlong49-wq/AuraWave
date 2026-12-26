@@ -75,6 +75,14 @@ img {
   grid-template-columns: var(--library-width) minmax(0, 1fr) var(--right-panel-width);
   gap: var(--space-sm);
   padding: 0 var(--space-sm);
+  transition:
+    transform 0.56s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html:not([data-aw-launched='true']) .aw-workspace {
+  transform: scale(0.992);
+  opacity: 0.9;
 }
 
 .aw-workspace--no-right {
