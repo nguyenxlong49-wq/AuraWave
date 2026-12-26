@@ -1,7 +1,8 @@
 package dev.aurawave.ui
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
+import android.animation.ValueAnimator
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,6 +28,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -40,12 +42,16 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import dev.aurawave.designsystem.AuraWaveTheme
 import dev.aurawave.designsystem.GlassSurface
+import dev.aurawave.designsystem.LiquidDockSurface
+import dev.aurawave.designsystem.LiveEqualizerBars
 import dev.aurawave.designsystem.MinimalGlassTokens as T
+import dev.aurawave.designsystem.liquidClickable
 import kotlinx.coroutines.delay
 
 data class Track(
@@ -105,62 +111,108 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
     var homeFilter by remember { mutableStateOf(0) }
     var libraryTab by remember { mutableStateOf(0) }
 
-    val ambientTop = when (page) {
-        Page.HOME -> Color(0xFF142222)
-        Page.PLAYER -> Color(0xFF2A211C)
-        Page.LYRICS -> Color(0xFF241E20)
-        Page.SEARCH -> Color(0xFF141922)
-        Page.LIBRARY -> Color(0xFF141E20)
+    val targetOrb1 = when (page) {
+        Page.HOME -> Color(0xFFE11D48)
+        Page.PLAYER -> Color(0xFFF97316)
+        Page.LYRICS -> Color(0xFFE11D48)
+        Page.SEARCH -> Color(0xFF38BDF8)
+        Page.LIBRARY -> Color(0xFF6366F1)
+    }
+    val targetOrb2 = when (page) {
+        Page.HOME -> Color(0xFF38BDF8)
+        Page.PLAYER -> Color(0xFFE11D48)
+        Page.LYRICS -> Color(0xFFF59E0B)
+        Page.SEARCH -> Color(0xFF8B5CF6)
+        Page.LIBRARY -> Color(0xFF14B8A6)
+    }
+    val targetOrb3 = when (page) {
+        Page.HOME -> Color(0xFF5EEAD4)
+        Page.PLAYER -> Color(0xFF6366F1)
+        Page.LYRICS -> Color(0xFF7C3AED)
+        Page.SEARCH -> Color(0xFF5EEAD4)
+        Page.LIBRARY -> Color(0xFFE11D48)
     }
 
+    val orb1 by animateColorAsState(targetOrb1, tween(560, easing = FastOutSlowInEasing), label = "orb1")
+    val orb2 by animateColorAsState(targetOrb2, tween(560, easing = FastOutSlowInEasing), label = "orb2")
+    val orb3 by animateColorAsState(targetOrb3, tween(560, easing = FastOutSlowInEasing), label = "orb3")
+
     AuraWaveTheme {
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to ambientTop,
-                    0.42f to T.BgDeep,
-                    1f to T.BgDeep
-                )
-            )
-        ) {
+        Box(Modifier.fillMaxSize().background(T.BgDeep)) {
+            // GPU-composited breathing Apple Music Dynamic Mesh Backdrop (120Hz smooth)
+            DynamicLiquidMeshBackdrop(orb1, orb2, orb3, active = state.playing || page == Page.PLAYER || page == Page.LYRICS)
+
             Column(Modifier.fillMaxSize().systemBarsPadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    when (page) {
-                        Page.HOME -> HomeView(
-                            state = state,
-                            actions = actions,
-                            selectedFilter = homeFilter,
-                            onSelectFilter = { homeFilter = it },
-                            onOpenSearch = { lastTab = Page.SEARCH; page = Page.SEARCH }
-                        )
-                        Page.PLAYER -> NowPlayingView(
-                            state = state,
-                            actions = actions,
-                            onClose = { page = lastTab },
-                            openLyrics = { page = Page.LYRICS }
-                        )
-                        Page.LYRICS -> KaraokeView(
-                            state = state,
-                            actions = actions,
-                            onClose = { page = Page.PLAYER }
-                        )
-                        Page.SEARCH -> SearchView(state = state, actions = actions)
-                        Page.LIBRARY -> LibraryView(
-                            state = state,
-                            actions = actions,
-                            selectedTab = libraryTab,
-                            onSelectTab = { libraryTab = it },
-                            onJumpHome = { lastTab = Page.HOME; page = Page.HOME }
-                        )
+                    AnimatedContent(
+                        targetState = page,
+                        transitionSpec = {
+                            val enteringOverlay = targetState == Page.PLAYER || targetState == Page.LYRICS
+                            val leavingOverlay = initialState == Page.PLAYER || initialState == Page.LYRICS
+                            when {
+                                enteringOverlay && !leavingOverlay -> {
+                                    (slideInVertically(spring(dampingRatio = 0.86f, stiffness = 360f)) { it / 4 } + fadeIn(tween(240)))
+                                        .togetherWith(fadeOut(tween(180)) + scaleOut(tween(220), targetScale = 0.96f))
+                                }
+                                !enteringOverlay && leavingOverlay -> {
+                                    (fadeIn(tween(220)) + scaleIn(tween(240), initialScale = 0.96f))
+                                        .togetherWith(slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(tween(180)))
+                                }
+                                else -> {
+                                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) + scaleIn(tween(240), initialScale = 0.985f))
+                                        .togetherWith(fadeOut(tween(160)))
+                                }
+                            }
+                        },
+                        label = "screenTransition"
+                    ) { targetPage ->
+                        when (targetPage) {
+                            Page.HOME -> HomeView(
+                                state = state,
+                                actions = actions,
+                                selectedFilter = homeFilter,
+                                onSelectFilter = { homeFilter = it },
+                                onOpenSearch = { lastTab = Page.SEARCH; page = Page.SEARCH },
+                                onOpenPlayer = { lastTab = Page.HOME; page = Page.PLAYER }
+                            )
+                            Page.PLAYER -> NowPlayingView(
+                                state = state,
+                                actions = actions,
+                                onClose = { page = lastTab },
+                                openLyrics = { page = Page.LYRICS }
+                            )
+                            Page.LYRICS -> KaraokeView(
+                                state = state,
+                                actions = actions,
+                                onClose = { page = Page.PLAYER }
+                            )
+                            Page.SEARCH -> SearchView(state = state, actions = actions)
+                            Page.LIBRARY -> LibraryView(
+                                state = state,
+                                actions = actions,
+                                selectedTab = libraryTab,
+                                onSelectTab = { libraryTab = it },
+                                onJumpHome = { lastTab = Page.HOME; page = Page.HOME }
+                            )
+                        }
                     }
                 }
 
-                if (page != Page.PLAYER && page != Page.LYRICS) {
+                // Floating Apple iOS 26 Liquid Glass Dock
+                AnimatedVisibility(
+                    visible = page != Page.PLAYER && page != Page.LYRICS,
+                    enter = slideInVertically(spring(0.84f, 420f)) { it } + fadeIn(tween(200)),
+                    exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(150))
+                ) {
                     Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (state.current != null) {
+                        AnimatedVisibility(
+                            visible = state.current != null,
+                            enter = fadeIn(tween(220)) + expandVertically(spring(0.82f, 420f)),
+                            exit = fadeOut(tween(160)) + shrinkVertically()
+                        ) {
                             FloatingMiniPlayer(state, actions::togglePlay) {
                                 lastTab = page
                                 page = Page.PLAYER
@@ -170,7 +222,11 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
                             selected = page.name,
                             onSelect = {
                                 val next = Page.valueOf(it)
-                                lastTab = next
+                                if (next == Page.PLAYER) {
+                                    lastTab = page
+                                } else {
+                                    lastTab = next
+                                }
                                 page = next
                             }
                         )
@@ -183,19 +239,60 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
 }
 
 @Composable
+private fun DynamicLiquidMeshBackdrop(orb1: Color, orb2: Color, orb3: Color, active: Boolean) {
+    val motionEnabled = remember { ValueAnimator.areAnimatorsEnabled() }
+    val infinite = rememberInfiniteTransition(label = "meshDrift")
+    val drift by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "drift"
+    )
+    val shift = if (motionEnabled && active) (drift - 0.5f) * 34f else 0f
+
+    Canvas(Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        drawRect(T.BgDeep)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(orb1.copy(alpha = 0.50f), Color.Transparent),
+                center = Offset(w * 0.14f + shift, h * 0.10f - shift * 0.5f),
+                radius = w * 0.85f
+            )
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(orb2.copy(alpha = 0.42f), Color.Transparent),
+                center = Offset(w * 0.88f - shift, h * 0.24f + shift * 0.6f),
+                radius = w * 0.82f
+            )
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(orb3.copy(alpha = 0.26f), Color.Transparent),
+                center = Offset(w * 0.45f + shift * 0.7f, h * 0.88f),
+                radius = w * 0.90f
+            )
+        )
+    }
+}
+
+@Composable
 private fun HomeView(
     state: ScreenState,
     actions: ScreenActions,
     selectedFilter: Int,
     onSelectFilter: (Int) -> Unit,
-    onOpenSearch: () -> Unit
+    onOpenSearch: () -> Unit,
+    onOpenPlayer: () -> Unit
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Brand Header (Figma 9:124)
+        // Header (Figma v3.0 9:124)
         item {
             Row(
                 Modifier.fillMaxWidth(),
@@ -203,23 +300,23 @@ private fun HomeView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("AURAWAVE", color = T.Muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.6.sp)
-                    Text("Buổi sáng êm dịu", color = T.Pearl, fontSize = 23.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.5).sp)
+                    Text("AURAWAVE", color = T.Coral, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
+                    Text("Nghe ngay", color = T.Pearl, fontSize = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
                 }
-                Box(
-                    Modifier.size(38.dp).clip(CircleShape).background(T.Whisper)
-                        .border(1.dp, T.Border, CircleShape).clickable(onClick = onOpenSearch),
-                    contentAlignment = Alignment.Center
+                GlassSurface(
+                    Modifier.size(38.dp).liquidClickable(onClick = onOpenSearch),
+                    active = true,
+                    cornerRadius = 999.dp
                 ) {
-                    Icon(Icons.Rounded.Search, "Tìm kiếm", Modifier.size(18.dp), tint = T.Pearl)
+                    Icon(Icons.Rounded.Search, "Tìm kiếm", Modifier.align(Alignment.Center).size(18.dp), tint = T.Pearl)
                 }
             }
         }
 
-        // Subtle Frosted Filter Chips
+        // Liquid Glass Filter Chips
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Tất cả", "Thịnh hành", "V-Pop", "Indie").forEachIndexed { idx, label ->
+                listOf("Khám phá", "Thịnh hành", "V-Pop", "Indie").forEachIndexed { idx, label ->
                     GlassChip(label, selectedFilter == idx) {
                         onSelectFilter(idx)
                         if (idx >= 2) {
@@ -231,34 +328,63 @@ private fun HomeView(
             }
         }
 
-        // Frosted Glass "Hợp gu của bạn" Panel with 2-column TasteCards (Figma 9:124)
+        // Featured Liquid Glass "ĐÀI PHÁT HỢP GU" Hero Card
         item {
-            GlassSurface(Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(15.dp), tint = T.Mint)
-                            Text("Hợp gu của bạn", color = T.Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        }
-                        Text("Đài phát cá nhân", color = T.Slate, fontSize = 11.sp)
+            val leadTrack = state.taste.firstOrNull() ?: state.trendingVn.firstOrNull()
+            GlassSurface(
+                Modifier.fillMaxWidth().liquidClickable {
+                    if (leadTrack != null) {
+                        actions.playTrack(leadTrack, state.taste.ifEmpty { state.trendingVn })
+                        onOpenPlayer()
                     }
-                    if (state.taste.isEmpty()) {
-                        Text("Đang tải gợi ý hợp gu...", color = T.Slate, fontSize = 12.sp)
-                    } else {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            state.taste.take(2).forEach { track ->
-                                TasteCard(
-                                    track = track,
-                                    reason = "Hợp gu của bạn",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { actions.playTrack(track, state.taste) }
-                                )
-                            }
+                },
+                tint = T.Coral,
+                cornerRadius = 24.dp
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(13.dp)
+                ) {
+                    Artwork(leadTrack?.coverUrl.orEmpty(), Modifier.size(74.dp), corner = 16.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(12.dp), tint = T.Mint)
+                            Text("ĐÀI PHÁT HỢP GU", color = T.Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                         }
+                        Text("Giai điệu hợp gu của bạn", color = T.Pearl, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            leadTrack?.let { "${it.title} · ${it.artist}" } ?: "Đang tải gợi ý hợp gu...",
+                            color = T.Slate,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    GlassSurface(Modifier.size(38.dp), active = true, cornerRadius = 999.dp) {
+                        Icon(Icons.Rounded.PlayArrow, "Phát đài hợp gu", Modifier.align(Alignment.Center).size(20.dp), tint = T.Pearl)
+                    }
+                }
+            }
+        }
+
+        // 2-Column Editorial Album Cards
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Tuyển chọn cho bạn", color = T.Pearl, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("Xem tất cả", color = T.Coral, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+
+        if (state.taste.isNotEmpty()) {
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    state.taste.take(2).forEach { track ->
+                        AlbumCard(
+                            track = track,
+                            modifier = Modifier.weight(1f),
+                            onClick = { actions.playTrack(track, state.taste) }
+                        )
                     }
                 }
             }
@@ -267,12 +393,12 @@ private fun HomeView(
         // Vietnam Top 20 Header
         item {
             Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
+                Modifier.fillMaxWidth().padding(top = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Thịnh hành tại Việt Nam", color = T.Pearl, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text("Top 20", color = T.Muted, fontSize = 11.sp)
+                Text("Top 20 Thịnh hành VN", color = T.Pearl, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("Chỉ bản gốc", color = T.Mint, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             }
         }
 
@@ -285,6 +411,7 @@ private fun HomeView(
                     track = track,
                     rankPrefix = rank,
                     active = track.videoId == state.current?.videoId,
+                    playing = state.playing && track.videoId == state.current?.videoId,
                     liked = state.vault.favorites.any { it.videoId == track.videoId },
                     downloading = track.videoId in state.downloadingIds,
                     onPlay = { actions.playTrack(track, state.trendingVn.take(20)) },
@@ -310,25 +437,37 @@ private fun NowPlayingView(
     val liked = track != null && state.vault.favorites.any { it.videoId == track.videoId }
     val downloading = track != null && track.videoId in state.downloadingIds
 
+    // Classic Apple Music Play/Pause spring artwork scale (120Hz smooth)
+    val artScale by animateFloatAsState(
+        targetValue = if (state.playing) 1f else 0.89f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 340f),
+        label = "artPlayScale"
+    )
+
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 26.dp, vertical = 14.dp),
+        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Minimal Top Bar (Figma 9:184)
+        // Top Bar (Figma v3.0 9:184)
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                Modifier.size(36.dp).clip(CircleShape).background(T.Whisper)
-                    .border(1.dp, T.Border, CircleShape).clickable(onClick = onClose),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.KeyboardArrowDown, "Thu gọn", Modifier.size(20.dp), tint = T.Pearl)
+            GlassSurface(Modifier.size(38.dp).liquidClickable(onClick = onClose), cornerRadius = 999.dp) {
+                Icon(Icons.Rounded.KeyboardArrowDown, "Thu gọn", Modifier.align(Alignment.Center).size(20.dp), tint = T.Pearl)
             }
-            Text("ĐÀI PHÁT HỢP GU", color = T.Slate, fontSize = 10.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.4.sp)
+            GlassSurface(cornerRadius = 999.dp) {
+                Text(
+                    if (track?.isCachedOffline == true) "AAC 256k · OFFLINE 0ms" else "AAC 256k · STREAMING",
+                    Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    color = T.Mint,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp
+                )
+            }
             if (track != null) {
                 GlassOfflineBtn(
                     cached = track.isCachedOffline,
@@ -345,42 +484,48 @@ private fun NowPlayingView(
             Text("Chọn một bài hát để nghe trọn bài", color = T.Slate, fontSize = 14.sp)
             Spacer(Modifier.height(24.dp))
         } else {
-            // Floating Hero Artwork
+            // Giant Floating Apple Music Artwork with Play/Pause spring scale
             Artwork(
                 url = track.coverUrl,
-                modifier = Modifier.fillMaxWidth(0.88f).aspectRatio(1f)
-                    .shadow(24.dp, RoundedCornerShape(24.dp)),
-                corner = 24.dp
+                modifier = Modifier
+                    .fillMaxWidth(0.90f)
+                    .aspectRatio(1f)
+                    .graphicsLayer {
+                        scaleX = artScale
+                        scaleY = artScale
+                    }
+                    .shadow(if (state.playing) 28.dp else 14.dp, RoundedCornerShape(28.dp)),
+                corner = 28.dp
             )
 
-            // Song Meta + Heart Orb
+            // Song Meta + Heart Liquid Orb
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(track.title, color = T.Pearl, fontSize = 22.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(track.artist, color = T.Slate, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track.title, color = T.Pearl, fontSize = 23.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track.artist, color = T.Slate, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Box(
-                    Modifier.size(38.dp).clip(CircleShape).background(T.Whisper)
-                        .border(1.dp, T.Border, CircleShape).clickable { actions.toggleFavorite(track) },
-                    contentAlignment = Alignment.Center
+                GlassSurface(
+                    Modifier.size(40.dp).liquidClickable { actions.toggleFavorite(track) },
+                    active = liked,
+                    cornerRadius = 999.dp
                 ) {
                     Icon(
                         if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         "Yêu thích",
-                        Modifier.size(18.dp),
-                        tint = if (liked) T.Mint else T.Slate
+                        Modifier.align(Alignment.Center).size(18.dp),
+                        tint = if (liked) T.Coral else T.Pearl
                     )
                 }
             }
 
-            // Hairline 2.5dp Scrubber (Figma 9:184)
+            // Luminous Coral-White Progress Scrubber
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
-                    Modifier.fillMaxWidth().height(18.dp).pointerInput(effDur) {
+                    Modifier.fillMaxWidth().height(20.dp).pointerInput(effDur) {
                         detectTapGestures { offset ->
                             if (effDur > 0.0 && size.width > 0) {
                                 actions.seekTo((offset.x / size.width).coerceIn(0f, 1f) * effDur)
@@ -389,22 +534,21 @@ private fun NowPlayingView(
                     },
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    Box(Modifier.fillMaxWidth().height(2.5.dp).clip(CircleShape).background(T.Elevated))
-                    Box(Modifier.fillMaxWidth(progress).height(2.5.dp).clip(CircleShape).background(T.Pearl))
+                    Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f)))
+                    Box(
+                        Modifier.fillMaxWidth(progress).height(5.dp).clip(CircleShape).background(
+                            Brush.horizontalGradient(listOf(T.Pearl, T.Coral))
+                        )
+                    )
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(formatDuration(state.positionSec), color = T.Muted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                    Text(
-                        if (track.isCachedOffline) "Offline · 0ms" else "Streaming · Full",
-                        color = T.Mint,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(formatDuration(effDur), color = T.Muted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    Text("Music/AuraWave", color = T.Slate, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text("-${formatDuration((effDur - state.positionSec).coerceAtLeast(0.0))}", color = T.Muted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                 }
             }
 
-            // Minimal Transport + 64dp Frosted Play Orb
+            // Transport with 66dp Luminous Liquid Glass Play Orb
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -412,37 +556,40 @@ private fun NowPlayingView(
             ) {
                 Icon(Icons.Rounded.Shuffle, null, Modifier.size(20.dp), tint = T.Slate)
                 IconButton(onClick = actions::skipPrev) {
-                    Icon(Icons.Rounded.SkipPrevious, "Bài trước", Modifier.size(28.dp), tint = T.Pearl)
+                    Icon(Icons.Rounded.SkipPrevious, "Bài trước", Modifier.size(30.dp), tint = T.Pearl)
                 }
-                Box(
-                    Modifier.size(64.dp).clip(CircleShape).background(T.Active)
-                        .border(1.dp, T.Specular, CircleShape).clickable(onClick = actions::togglePlay),
-                    contentAlignment = Alignment.Center
+                GlassSurface(
+                    Modifier.size(66.dp).liquidClickable(pressedScale = 0.92f, onClick = actions::togglePlay),
+                    active = true,
+                    cornerRadius = 999.dp
                 ) {
                     Icon(
                         if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         "Phát / Tạm dừng",
-                        Modifier.size(28.dp),
+                        Modifier.align(Alignment.Center).size(30.dp),
                         tint = T.Pearl
                     )
                 }
                 IconButton(onClick = actions::skipNext) {
-                    Icon(Icons.Rounded.SkipNext, "Bài tiếp", Modifier.size(28.dp), tint = T.Pearl)
+                    Icon(Icons.Rounded.SkipNext, "Bài tiếp", Modifier.size(30.dp), tint = T.Pearl)
                 }
                 Icon(Icons.Rounded.Repeat, null, Modifier.size(20.dp), tint = T.Muted)
             }
 
-            // Subtle Frosted Glass Lyrics Peek Pill
+            // Bottom Floating Liquid Glass Action Capsule (Lyrics + Queue)
             val activeLine = state.lyrics.lastOrNull { it.timeSec <= state.positionSec }?.text
-                ?: "Chạm để xem lời Karaoke đồng bộ..."
-            GlassSurface(Modifier.fillMaxWidth().clickable(onClick = openLyrics), cornerRadius = 18.dp) {
+                ?: "Chạm để mở lời Karaoke đồng bộ..."
+            LiquidDockSurface(
+                Modifier.fillMaxWidth().liquidClickable(onClick = openLyrics),
+                cornerRadius = 22.dp
+            ) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("♪  $activeLine", Modifier.weight(1f).padding(end = 10.dp), color = T.Pearl, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Lời nhạc", color = T.Slate, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text("♪  $activeLine", Modifier.weight(1f).padding(end = 10.dp), color = T.Pearl, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Lời nhạc", color = T.Slate, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -461,7 +608,7 @@ private fun KaraokeView(state: ScreenState, actions: ScreenActions, onClose: () 
         Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Track Header + Ultra-faded Frosted "Thu nhỏ" pill (opacity 0.34, ZERO offset buttons!)
+        // Track Header + Ultra-faded Frosted "Thu nhỏ" pill (opacity 0.34, ZERO offset controls!)
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -472,64 +619,72 @@ private fun KaraokeView(state: ScreenState, actions: ScreenActions, onClose: () 
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Artwork(state.current?.coverUrl.orEmpty(), Modifier.size(42.dp), corner = 10.dp)
+                Artwork(state.current?.coverUrl.orEmpty(), Modifier.size(46.dp), corner = 12.dp)
                 Column {
-                    Text(state.current?.title ?: "Lời Karaoke", color = T.Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(state.current?.artist.orEmpty(), color = T.Slate, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(state.current?.title ?: "Lời Karaoke", color = T.Pearl, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(state.current?.artist.orEmpty(), color = T.Slate, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Box(Modifier.alpha(0.34f)) {
-                GlassChip("⌄ Thu nhỏ", false, onClose)
+                GlassChip("⌄ Thu nhỏ", true, onClose)
             }
         }
 
-        // Airy Minimal Karaoke Stream
         if (state.lyrics.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("Đang tìm lời đồng bộ cho bài hát...", color = T.Slate, fontSize = 15.sp)
+                Text("Đang tải lời Karaoke đồng bộ...", color = T.Slate, fontSize = 15.sp)
             }
         } else {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
+                verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
                 itemsIndexed(state.lyrics) { index, line ->
                     val active = state.positionSec >= line.timeSec &&
                         (index == state.lyrics.lastIndex || state.positionSec < state.lyrics[index + 1].timeSec)
                     val dist = kotlin.math.abs(index - activeIndex)
-                    val alpha = when {
+                    val targetAlpha = when {
                         active -> 1f
-                        dist == 1 -> 0.36f
-                        dist == 2 -> 0.24f
+                        dist == 1 -> 0.44f
+                        dist == 2 -> 0.26f
                         else -> 0.16f
                     }
+                    val animAlpha by animateFloatAsState(targetAlpha, tween(280), label = "lyrAlpha")
+                    val animScale by animateFloatAsState(if (active) 1.03f else 0.98f, spring(0.75f, 360f), label = "lyrScale")
                     Text(
                         line.text,
-                        color = T.Pearl.copy(alpha = alpha),
-                        fontSize = if (active) 24.sp else 19.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        lineHeight = if (active) 32.sp else 26.sp,
-                        modifier = Modifier.clickable { actions.seekTo(line.timeSec) }
+                        color = T.Pearl,
+                        fontSize = if (active) 27.sp else 21.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                        lineHeight = if (active) 35.sp else 28.sp,
+                        modifier = Modifier
+                            .graphicsLayer {
+                                alpha = animAlpha
+                                scaleX = animScale
+                                scaleY = animScale
+                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                            }
+                            .clickable { actions.seekTo(line.timeSec) }
                     )
                 }
             }
         }
 
-        // Floating Minimal Dark-Glass Transport Pill (Figma 9:226)
+        // Floating Liquid Glass Transport Capsule
         Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
-            Row(
-                Modifier.clip(RoundedCornerShape(999.dp)).background(T.Dock)
-                    .border(1.dp, T.Border, RoundedCornerShape(999.dp))
-                    .padding(horizontal = 24.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = actions::skipPrev) { Icon(Icons.Rounded.SkipPrevious, "Bài trước", tint = T.Pearl) }
-                IconButton(onClick = actions::togglePlay) {
-                    Icon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Phát / Tạm dừng", tint = T.Pearl)
+            LiquidDockSurface(cornerRadius = 999.dp) {
+                Row(
+                    Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(26.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = actions::skipPrev) { Icon(Icons.Rounded.SkipPrevious, "Bài trước", tint = T.Pearl) }
+                    IconButton(onClick = actions::togglePlay) {
+                        Icon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Phát / Tạm dừng", Modifier.size(28.dp), tint = T.Pearl)
+                    }
+                    IconButton(onClick = actions::skipNext) { Icon(Icons.Rounded.SkipNext, "Bài tiếp", tint = T.Pearl) }
                 }
-                IconButton(onClick = actions::skipNext) { Icon(Icons.Rounded.SkipNext, "Bài tiếp", tint = T.Pearl) }
             }
         }
     }
@@ -538,67 +693,70 @@ private fun KaraokeView(state: ScreenState, actions: ScreenActions, onClose: () 
 @Composable
 private fun SearchView(state: ScreenState, actions: ScreenActions) {
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 14.dp),
+        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Tìm kiếm", color = T.Pearl, fontSize = 23.sp, fontWeight = FontWeight.Medium)
+        Text("Tìm kiếm", color = T.Pearl, fontSize = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
 
-        // Frosted Glass Capsule Omnibox (Figma 9:250 — NO Material rectangle border!)
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp))
-                .background(T.Elevated).border(1.dp, T.Specular, RoundedCornerShape(999.dp))
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(Icons.Rounded.Search, null, Modifier.size(18.dp), tint = T.Pearl)
-            Box(Modifier.weight(1f)) {
-                if (state.search.query.isEmpty()) {
-                    Text("Gõ 1 chữ để tìm bài hát...", color = T.Muted, fontSize = 14.sp)
+        // Luminous Liquid Glass Search Capsule
+        GlassSurface(Modifier.fillMaxWidth(), active = true, cornerRadius = 999.dp) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Rounded.Search, null, Modifier.size(18.dp), tint = T.Pearl)
+                Box(Modifier.weight(1f)) {
+                    if (state.search.query.isEmpty()) {
+                        Text("Gõ 1 chữ để tìm bài hát...", color = T.Muted, fontSize = 14.sp)
+                    }
+                    BasicTextField(
+                        value = state.search.query,
+                        onValueChange = actions::search,
+                        singleLine = true,
+                        textStyle = TextStyle(color = T.Pearl, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
+                        cursorBrush = SolidColor(T.Coral),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
-                BasicTextField(
-                    value = state.search.query,
-                    onValueChange = actions::search,
-                    singleLine = true,
-                    textStyle = TextStyle(color = T.Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium),
-                    cursorBrush = SolidColor(T.Mint),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            if (state.search.query.isNotEmpty()) {
-                Icon(
-                    Icons.Rounded.Close,
-                    "Xóa",
-                    Modifier.size(16.dp).clickable { actions.search("") },
-                    tint = T.Slate
-                )
-            } else {
-                Text("Chỉ bản gốc", color = T.Mint, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                if (state.search.query.isNotEmpty()) {
+                    Icon(Icons.Rounded.Close, "Xóa", Modifier.size(16.dp).clickable { actions.search("") }, tint = T.Slate)
+                } else {
+                    Text("Chỉ bản gốc", color = T.Mint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 
         if (state.search.query.isBlank()) {
-            Text("Khám phá theo tâm trạng", color = T.Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            val moods = listOf("Thịnh hành VN", "Indie Đêm Khuya", "V-Pop Tuyển Chọn", "Acoustic & Lofi")
+            Text("Khám phá theo tâm trạng", color = T.Pearl, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            val moods = listOf(
+                "Thịnh hành VN" to Color(0xFFFF375F),
+                "Indie Đêm Khuya" to Color(0xFF6366F1),
+                "V-Pop Tuyển Chọn" to Color(0xFFF97316),
+                "Acoustic & Lofi" to Color(0xFF14B8A6)
+            )
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 moods.chunked(2).forEach { pair ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        pair.forEach { mood ->
-                            GlassSurface(Modifier.weight(1f).height(58.dp).clickable { actions.search(mood) }, cornerRadius = 16.dp) {
-                                Text(mood, Modifier.align(Alignment.CenterStart).padding(horizontal = 14.dp), color = T.Pearl, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        pair.forEach { (mood, tint) ->
+                            GlassSurface(
+                                Modifier.weight(1f).height(62.dp).liquidClickable { actions.search(mood) },
+                                tint = tint,
+                                cornerRadius = 18.dp
+                            ) {
+                                Text(mood, Modifier.align(Alignment.CenterStart).padding(horizontal = 14.dp), color = T.Pearl, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
             }
         } else {
-            // Whisper Glass Instant Suggestions Sheet
-            GlassSurface(Modifier.fillMaxWidth().weight(1f), cornerRadius = 20.dp) {
+            GlassSurface(Modifier.fillMaxWidth().weight(1f), cornerRadius = 24.dp) {
                 LazyColumn(
                     Modifier.fillMaxSize().padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    item { Text("Gợi ý tức thì · Chỉ bản gốc", color = T.Muted, fontSize = 11.sp, fontWeight = FontWeight.Medium) }
+                    item { Text("Gợi ý tức thì · Chỉ bản gốc", color = T.Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                     items(state.search.keywords.take(3)) { kw ->
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { actions.search(kw) }.padding(vertical = 5.dp),
@@ -606,7 +764,7 @@ private fun SearchView(state: ScreenState, actions: ScreenActions) {
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(Icons.Rounded.Search, null, Modifier.size(14.dp), tint = T.Muted)
-                            Text(kw, color = T.Pearl.copy(alpha = 0.9f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(kw, color = T.Pearl.copy(alpha = 0.92f), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     items(state.search.tracks, key = { "sr-${it.videoId}" }) { track ->
@@ -614,6 +772,7 @@ private fun SearchView(state: ScreenState, actions: ScreenActions) {
                             track = track,
                             rankPrefix = null,
                             active = track.videoId == state.current?.videoId,
+                            playing = state.playing && track.videoId == state.current?.videoId,
                             liked = state.vault.favorites.any { it.videoId == track.videoId },
                             downloading = track.videoId in state.downloadingIds,
                             onPlay = { actions.playTrack(track, state.search.tracks) },
@@ -638,31 +797,25 @@ private fun LibraryView(
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header + AES-256 Vault Badge (Figma 9:303)
         item {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Thư viện", color = T.Pearl, fontSize = 23.sp, fontWeight = FontWeight.Medium)
-                Row(
-                    Modifier.clip(RoundedCornerShape(999.dp)).background(T.Whisper)
-                        .border(1.dp, T.Specular, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 11.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(Icons.Rounded.Shield, null, Modifier.size(13.dp), tint = T.Mint)
-                    Text("AES-256 Vault", color = T.Mint, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Thư viện", color = T.Pearl, fontSize = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
+                GlassSurface(tint = T.Mint, active = true, cornerRadius = 999.dp) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.Rounded.Shield, null, Modifier.size(13.dp), tint = T.Mint)
+                        Text("AES-256 Vault", color = T.Mint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
 
-        // Filter Chips + Import Music/LRC
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Bộ sưu tập", "Offline (${state.vault.offline.size})", "Yêu thích (${state.vault.favorites.size})").forEachIndexed { idx, label ->
@@ -673,25 +826,28 @@ private fun LibraryView(
         }
 
         if (selectedTab == 0) {
-            val collections = listOf(
-                Triple("Bảng xếp hạng thịnh hành", "Việt Nam · ${state.trendingVn.size} bài hát") { onJumpHome() },
-                Triple("Bài hát đã thích", "AES-256 Encrypted · ${state.vault.favorites.size} bài") { onSelectTab(2) },
-                Triple("Đã tải Offline", "Music/AuraWave · 0ms · ${state.vault.offline.size} bài") { onSelectTab(1) },
-                Triple("Nghe gần đây", "Lưu mã hóa trong Vault · ${state.vault.recent.size} bài") { onSelectTab(2) }
-            )
-            items(collections) { (title, sub, onClick) ->
-                GlassSurface(Modifier.fillMaxWidth().clickable(onClick = onClick), cornerRadius = 16.dp) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(
-                            Modifier.size(44.dp).clip(RoundedCornerShape(11.dp))
-                                .background(T.Elevated).border(1.dp, T.Border, RoundedCornerShape(11.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.GraphicEq, null, Modifier.size(20.dp), tint = T.Mint)
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(title, color = T.Pearl, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                            Text(sub, color = T.Slate, fontSize = 11.5.sp)
+            item {
+                val bentoItems = listOf(
+                    Triple("Top 20 VN", "${state.trendingVn.size} bài · YouTube Music", Color(0xFFFF375F) to onJumpHome),
+                    Triple("Đài Phát Hợp Gu", "Cá nhân hóa · ${state.taste.size} bài", Color(0xFFF97316) to onJumpHome),
+                    Triple("Bài hát đã thích", "AES-256 · ${state.vault.favorites.size} bài", Color(0xFF8B5CF6) to { onSelectTab(2) }),
+                    Triple("Đã tải Offline", "Music/AuraWave · ${state.vault.offline.size} bài", Color(0xFF14B8A6) to { onSelectTab(1) })
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    bentoItems.chunked(2).forEach { pair ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEach { (title, sub, meta) ->
+                                GlassSurface(
+                                    Modifier.weight(1f).height(86.dp).liquidClickable(onClick = meta.second),
+                                    tint = meta.first,
+                                    cornerRadius = 20.dp
+                                ) {
+                                    Column(Modifier.align(Alignment.BottomStart).padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(title, color = T.Pearl, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        Text(sub, color = T.Slate, fontSize = 11.sp)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -704,21 +860,25 @@ private fun LibraryView(
             else -> state.vault.offline
         }
         item {
-            Text(
-                if (selectedTab == 2) "Bài hát đã thích" else "Lưu sẵn trên bộ nhớ điện thoại (Music/AuraWave)",
-                color = T.Slate,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
-            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (selectedTab == 2) "Bài hát đã thích" else "Lưu trong Music/AuraWave",
+                    color = T.Pearl,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text("Chạm thùng rác để xóa", color = T.Coral, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            }
         }
         if (listTracks.isEmpty()) {
-            item { Text("Chưa có bài hát nào. Bấm nút Tải xuống ở bất kỳ bài hát nào để lưu về máy.", color = T.Muted, fontSize = 12.sp) }
+            item { Text("Chưa có bài hát nào. Bấm nút tải xuống để lưu thẳng vào Music/AuraWave.", color = T.Muted, fontSize = 12.sp) }
         } else {
             items(listTracks, key = { "lib-${selectedTab}-${it.videoId}" }) { track ->
                 TrackRow(
                     track = track,
                     rankPrefix = null,
                     active = track.videoId == state.current?.videoId,
+                    playing = state.playing && track.videoId == state.current?.videoId,
                     liked = state.vault.favorites.any { it.videoId == track.videoId },
                     downloading = track.videoId in state.downloadingIds,
                     onPlay = { actions.playTrack(track, listTracks) },
@@ -733,18 +893,26 @@ private fun LibraryView(
 
 @Composable
 fun GlassChip(label: String, active: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(999.dp)
-    Text(
-        label,
-        Modifier.clip(shape)
-            .background(if (active) T.Active else T.Whisper)
-            .border(1.dp, if (active) T.Specular else T.Border, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-        color = if (active) T.Pearl else T.Slate,
-        fontSize = 12.sp,
-        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
-    )
+    GlassSurface(Modifier.liquidClickable(onClick = onClick), active = active, cornerRadius = 999.dp) {
+        Text(
+            label,
+            Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
+            color = if (active) T.Pearl else T.Slate,
+            fontSize = 12.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+fun AlbumCard(track: Track, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    GlassSurface(modifier.liquidClickable(onClick = onClick), cornerRadius = 22.dp) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Artwork(track.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f), corner = 15.dp)
+            Text(track.title, color = T.Pearl, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.artist, color = T.Slate, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }
 
 @Composable
@@ -752,6 +920,7 @@ fun TrackRow(
     track: Track,
     rankPrefix: String?,
     active: Boolean,
+    playing: Boolean,
     liked: Boolean,
     downloading: Boolean,
     onPlay: () -> Unit,
@@ -760,18 +929,28 @@ fun TrackRow(
     onLike: () -> Unit
 ) {
     Row(
-        Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (active) T.Whisper else Color.Transparent)
-            .clickable(onClick = onPlay)
-            .padding(horizontal = 4.dp),
+        Modifier
+            .fillMaxWidth()
+            .height(62.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (active) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.038f))
+            .border(1.dp, if (active) T.Specular else T.Border, RoundedCornerShape(16.dp))
+            .liquidClickable(pressedScale = 0.98f, onClick = onPlay)
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (rankPrefix != null) {
-            Text(rankPrefix, Modifier.width(24.dp), color = if (active) T.Mint else T.Muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
+                if (active) {
+                    LiveEqualizerBars(playing)
+                } else {
+                    Text(rankPrefix, color = T.Muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                }
+            }
         }
-        Artwork(track.coverUrl, Modifier.size(44.dp), corner = 10.dp)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(track.title, color = if (active) T.Mint else T.Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Artwork(track.coverUrl, Modifier.size(46.dp), corner = 12.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 11.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(track.title, color = if (active) T.Coral else T.Pearl, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val sub = if (track.isCachedOffline) "${track.artist} · Offline 0ms" else track.artist
             Text(sub, color = T.Slate, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -780,7 +959,7 @@ fun TrackRow(
                 if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 "Yêu thích",
                 Modifier.size(16.dp),
-                tint = if (liked) T.Mint else T.Slate
+                tint = if (liked) T.Coral else T.Slate
             )
         }
         Spacer(Modifier.width(4.dp))
@@ -789,9 +968,14 @@ fun TrackRow(
 }
 
 @Composable
-private fun Artwork(url: String, modifier: Modifier, corner: androidx.compose.ui.unit.Dp = 12.dp) {
+private fun Artwork(url: String, modifier: Modifier, corner: Dp = 14.dp) {
     val shape = RoundedCornerShape(corner)
-    Box(modifier.clip(shape).background(T.Elevated).border(1.dp, T.Border, shape)) {
+    Box(
+        modifier
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(Color(0xFFFB923C), Color(0xFFE11D48), Color(0xFF4C1D95))))
+            .border(1.dp, T.Specular, shape)
+    ) {
         if (url.isNotBlank()) {
             AsyncImage(
                 model = url,
@@ -800,38 +984,26 @@ private fun Artwork(url: String, modifier: Modifier, corner: androidx.compose.ui
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            Icon(Icons.Rounded.MusicNote, null, Modifier.align(Alignment.Center).size(20.dp), tint = T.Muted)
+            Icon(Icons.Rounded.MusicNote, null, Modifier.align(Alignment.Center).size(22.dp), tint = T.Pearl.copy(alpha = 0.85f))
         }
     }
 }
 
 @Composable
 fun GlassOfflineBtn(cached: Boolean, downloading: Boolean, onDownload: () -> Unit, onDelete: () -> Unit) {
-    Box(
-        Modifier.size(34.dp).clip(CircleShape)
-            .background(if (cached) T.Mint.copy(alpha = 0.12f) else T.Whisper)
-            .border(1.dp, if (cached) T.Mint.copy(alpha = 0.35f) else T.Border, CircleShape)
-            .clickable(enabled = !downloading) {
-                if (cached) onDelete() else onDownload()
-            },
-        contentAlignment = Alignment.Center
+    GlassSurface(
+        Modifier.size(34.dp).liquidClickable(enabled = !downloading) {
+            if (cached) onDelete() else onDownload()
+        },
+        tint = if (cached) T.Mint else null,
+        cornerRadius = 999.dp
     ) {
-        when {
-            downloading -> CircularProgressIndicator(Modifier.size(14.dp), color = T.Mint, strokeWidth = 1.8.dp)
-            cached -> Icon(Icons.Rounded.DeleteOutline, "Xóa bài hát đã tải", Modifier.size(16.dp), tint = T.Mint)
-            else -> Icon(Icons.Rounded.Download, "Tải về máy", Modifier.size(16.dp), tint = T.Slate)
-        }
-    }
-}
-
-@Composable
-fun TasteCard(track: Track, reason: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    GlassSurface(modifier.clickable(onClick = onClick), cornerRadius = 16.dp) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Artwork(track.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f), corner = 12.dp)
-            Text(track.title, color = T.Pearl, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(track.artist, color = T.Slate, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("· $reason", color = T.Mint, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            when {
+                downloading -> CircularProgressIndicator(Modifier.size(14.dp), color = T.Mint, strokeWidth = 1.8.dp)
+                cached -> Icon(Icons.Rounded.DeleteOutline, "Xóa bài hát đã tải", Modifier.size(16.dp), tint = T.Mint)
+                else -> Icon(Icons.Rounded.Download, "Tải về máy", Modifier.size(16.dp), tint = T.Pearl)
+            }
         }
     }
 }
@@ -839,43 +1011,42 @@ fun TasteCard(track: Track, reason: String, modifier: Modifier = Modifier, onCli
 @Composable
 fun FloatingMiniPlayer(state: ScreenState, toggle: () -> Unit, open: () -> Unit) {
     val track = state.current ?: return
-    val shape = RoundedCornerShape(18.dp)
-    Box(
-        Modifier.fillMaxWidth().clip(shape).background(T.Dock)
-            .border(1.dp, T.Specular, shape).clickable(onClick = open)
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Artwork(track.coverUrl, Modifier.size(38.dp), corner = 10.dp)
-            Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
-                Text(track.title, color = T.Pearl, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    if (track.isCachedOffline) "${track.artist} · Offline 0ms" else track.artist,
-                    color = T.Slate,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Box(
-                Modifier.size(34.dp).clip(CircleShape).background(T.Elevated)
-                    .border(1.dp, T.Specular, CircleShape).clickable(onClick = toggle),
-                contentAlignment = Alignment.Center
+    LiquidDockSurface(Modifier.fillMaxWidth().liquidClickable(pressedScale = 0.985f, onClick = open), cornerRadius = 22.dp) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    "Phát / Tạm dừng",
-                    Modifier.size(18.dp),
-                    tint = T.Pearl
+                Artwork(track.coverUrl, Modifier.size(40.dp), corner = 11.dp)
+                Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
+                    Text(track.title, color = T.Pearl, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (track.isCachedOffline) "${track.artist} · Offline 0ms" else track.artist,
+                        color = T.Slate,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                GlassSurface(Modifier.size(34.dp).liquidClickable(onClick = toggle), active = true, cornerRadius = 999.dp) {
+                    Icon(
+                        if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        "Phát / Tạm dừng",
+                        Modifier.align(Alignment.Center).size(18.dp),
+                        tint = T.Pearl
+                    )
+                }
+            }
+            val effDur = if (state.durationSec > 0.0) state.durationSec else track.durationSec.toDouble()
+            val progress = if (effDur > 0.0) (state.positionSec / effDur).toFloat().coerceIn(0f, 1f) else 0f
+            Box(Modifier.fillMaxWidth().height(2.5.dp).background(Color.White.copy(alpha = 0.14f))) {
+                Box(
+                    Modifier.fillMaxWidth(progress).fillMaxHeight().background(
+                        Brush.horizontalGradient(listOf(T.Pearl, T.Coral))
+                    )
                 )
             }
         }
-        val effDur = if (state.durationSec > 0.0) state.durationSec else track.durationSec.toDouble()
-        val progress = if (effDur > 0.0) (state.positionSec / effDur).toFloat().coerceIn(0f, 1f) else 0f
-        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp).background(T.Elevated))
-        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(progress).height(2.dp).background(T.Pearl.copy(alpha = 0.85f)))
     }
 }
 
@@ -883,25 +1054,39 @@ fun FloatingMiniPlayer(state: ScreenState, toggle: () -> Unit, open: () -> Unit)
 fun FloatingTabDock(selected: String, onSelect: (String) -> Unit) {
     val items = listOf(
         Triple("HOME", "Khám phá", Icons.Rounded.Home),
+        Triple("PLAYER", "Đang phát", Icons.Rounded.GraphicEq),
         Triple("SEARCH", "Tìm kiếm", Icons.Rounded.Search),
         Triple("LIBRARY", "Thư viện", Icons.Rounded.LibraryMusic)
     )
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp))
-            .background(T.Dock).border(1.dp, T.Border, RoundedCornerShape(999.dp))
-            .padding(horizontal = 24.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        items.forEach { (key, label, icon) ->
-            val active = selected == key
-            Column(
-                Modifier.clip(RoundedCornerShape(16.dp)).clickable { onSelect(key) }.padding(horizontal = 14.dp, vertical = 2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(icon, label, Modifier.size(20.dp), tint = if (active) T.Pearl else T.Muted)
-                Box(Modifier.size(4.dp).background(if (active) T.Mint else Color.Transparent, CircleShape))
+    LiquidDockSurface(Modifier.fillMaxWidth(), cornerRadius = 999.dp) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { (key, label, icon) ->
+                val active = selected == key
+                val iconTint by animateColorAsState(if (active) T.Coral else T.Muted, tween(200), label = "tabTint")
+                val textTint by animateColorAsState(if (active) T.Pearl else T.Muted, tween(200), label = "tabText")
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(999.dp))
+                        .then(
+                            if (active) Modifier
+                                .background(Brush.linearGradient(listOf(Color.White.copy(0.24f), Color.White.copy(0.10f))))
+                                .border(1.dp, T.Specular, RoundedCornerShape(999.dp))
+                            else Modifier
+                        )
+                        .liquidClickable(pressedScale = 0.94f) { onSelect(key) }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Icon(icon, label, Modifier.size(19.dp), tint = iconTint)
+                        Text(label, color = textTint, fontSize = 10.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium)
+                    }
+                }
             }
         }
     }
@@ -912,17 +1097,17 @@ private fun LaunchIntro() {
     var visible by remember { mutableStateOf(true) }
     val opacity = remember { Animatable(1f) }
     val pulse = remember { Animatable(0f) }
-    val motionEnabled = remember { android.animation.ValueAnimator.areAnimatorsEnabled() }
+    val motionEnabled = remember { ValueAnimator.areAnimatorsEnabled() }
     if (visible) {
         LaunchedEffect(Unit) {
-            if (motionEnabled) pulse.animateTo(1f, tween(1050)) else delay(200)
-            opacity.animateTo(0f, tween(if (motionEnabled) 500 else 150))
+            if (motionEnabled) pulse.animateTo(1f, tween(980, easing = FastOutSlowInEasing)) else delay(180)
+            opacity.animateTo(0f, tween(if (motionEnabled) 460 else 150, easing = FastOutSlowInEasing))
             visible = false
         }
         Box(
             Modifier.fillMaxSize().graphicsLayer {
                 alpha = opacity.value
-                val scale = 1f + (1f - opacity.value) * .035f
+                val scale = 1f + (1f - opacity.value) * 0.04f
                 scaleX = scale
                 scaleY = scale
             }.background(T.BgDeep)
@@ -930,34 +1115,38 @@ private fun LaunchIntro() {
                 .semantics { contentDescription = "Bỏ qua mở đầu" },
             contentAlignment = Alignment.Center
         ) {
-            Box(Modifier.size(240.dp).blur(28.dp).background(Brush.radialGradient(listOf(T.Mint.copy(alpha = .1f), T.BgDeep))))
-            Canvas(Modifier.size(180.dp)) {
+            Box(Modifier.size(260.dp).blur(30.dp).background(Brush.radialGradient(listOf(T.Coral.copy(alpha = 0.16f), T.BgDeep))))
+            Canvas(Modifier.size(190.dp)) {
                 if (motionEnabled) {
                     repeat(2) { index ->
-                        val phase = ((pulse.value * 1.8f + index * .5f) % 1f)
-                        drawCircle(T.Mint.copy(alpha = .22f * (1f - phase)), radius = 38.dp.toPx() + phase * 48.dp.toPx(), style = Stroke(1.dp.toPx()))
+                        val phase = ((pulse.value * 1.8f + index * 0.5f) % 1f)
+                        drawCircle(
+                            (if (index == 0) T.Mint else T.Coral).copy(alpha = 0.28f * (1f - phase)),
+                            radius = 38.dp.toPx() + phase * 52.dp.toPx(),
+                            style = Stroke(1.2.dp.toPx())
+                        )
                     }
                 }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                GlassSurface(Modifier.size(76.dp), cornerRadius = 38.dp) {
+                GlassSurface(Modifier.size(78.dp), active = true, cornerRadius = 39.dp) {
                     Row(
                         Modifier.align(Alignment.Center),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         listOf(12, 20, 28, 20, 12).forEachIndexed { index, h ->
-                            val factor = if (motionEnabled) .78f + .22f *
-                                kotlin.math.sin(pulse.value * 12f + index * .8f).let { kotlin.math.abs(it) } else 1f
+                            val factor = if (motionEnabled) 0.78f + 0.22f *
+                                kotlin.math.sin(pulse.value * 12f + index * 0.8f).let { kotlin.math.abs(it) } else 1f
                             Box(
-                                Modifier.width(2.2.dp).height((h * factor).dp)
-                                    .background(if (index == 2) T.Mint else T.Pearl.copy(alpha = 0.85f), CircleShape)
+                                Modifier.width(2.4.dp).height((h * factor).dp)
+                                    .background(if (index == 2) T.Mint else T.Pearl.copy(alpha = 0.9f), CircleShape)
                             )
                         }
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Text("AURAWAVE", color = T.Pearl, fontSize = 17.sp, letterSpacing = 4.5.sp, fontWeight = FontWeight.Medium)
+                Text("AURAWAVE", color = T.Pearl, fontSize = 17.sp, letterSpacing = 4.5.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
