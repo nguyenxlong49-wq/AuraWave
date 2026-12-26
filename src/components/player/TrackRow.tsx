@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Pause, Check, PlusCircle, ArrowDown, Download, LoaderCircle, Trash2 } from 'lucide-react';
+import { Play, Pause, Check, PlusCircle, ArrowDown, Download, LoaderCircle, Trash2, BadgeCheck } from 'lucide-react';
 import { Track } from '../../types/music';
 import { prewarmTracks } from '../../lib/api';
 import styles from './TrackRow.module.css';
@@ -92,6 +92,14 @@ export const TrackRow: React.FC<TrackRowProps> = ({
             <span className={styles.artist} title={track.artist}>
               {track.artist}
             </span>
+            {track.verified && (
+              <span
+                title="Nghệ sĩ / Công ty chủ quản đã xác minh (Tích xanh)"
+                style={{ display: 'inline-flex', alignItems: 'center', color: '#38bdf8', flexShrink: 0 }}
+              >
+                <BadgeCheck size={13} />
+              </span>
+            )}
           </div>
         </div>
       </div>

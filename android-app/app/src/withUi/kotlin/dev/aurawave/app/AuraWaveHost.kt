@@ -5,7 +5,10 @@ import dev.aurawave.core.Track as CoreTrack
 import dev.aurawave.ui.*
 import dev.aurawave.ui.Track as UiTrack
 
-private fun CoreTrack.toUi() = UiTrack(videoId, title, artist, album, durationSec, coverUrl, isCachedOffline)
+private fun CoreTrack.toUi() = UiTrack(
+    videoId, title, artist, album, durationSec, coverUrl, isCachedOffline,
+    isVerified || dev.aurawave.core.VerifiedMusicRegistry.isVerified(artist, album)
+)
 
 @Composable
 fun AuraWaveHost(

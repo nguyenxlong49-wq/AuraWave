@@ -233,6 +233,7 @@ pub async fn build_recommendations(
                     cached: Some(true),
                     source: Some("ytmusic".into()),
                     reason: None,
+                    verified: None,
                 };
                 add_artist_weight(&mut taste, &tm.artist, 2.0);
                 push_seed_track(&mut taste, tm);
@@ -572,6 +573,7 @@ mod tests {
             cached: None,
             source: None,
             reason: None,
+            verified: None,
         }
     }
 

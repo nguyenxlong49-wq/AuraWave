@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Pause, Download, Trash2, LoaderCircle } from 'lucide-react';
+import { Play, Pause, Download, Trash2, LoaderCircle, BadgeCheck } from 'lucide-react';
 import { Track } from '../../types/music';
 import { prewarmTracks } from '../../lib/api';
 import styles from './TrackCard.module.css';
@@ -87,8 +87,16 @@ export const TrackCard: React.FC<TrackCardProps> = ({
       >
         {track.title}
       </div>
-      <div className={styles.artist} title={track.artist}>
-        {track.artist}
+      <div className={styles.artist} title={track.artist} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</span>
+        {track.verified && (
+          <span
+            title="Nghệ sĩ / Công ty chủ quản đã xác minh (Tích xanh)"
+            style={{ display: 'inline-flex', alignItems: 'center', color: '#38bdf8', flexShrink: 0 }}
+          >
+            <BadgeCheck size={13} />
+          </span>
+        )}
       </div>
       {track.reason && (
         <div className={styles.reasonTag} title={track.reason}>

@@ -9,6 +9,7 @@
 //! Vietnamese accent folding is dependency-free so the backend stays buildable offline.
 
 use crate::models::TrackMeta;
+use crate::verified_registry;
 use serde::Serialize;
 use std::str::FromStr;
 
@@ -53,6 +54,7 @@ pub struct TrackSignals {
     pub is_medley: bool,
     pub is_remix: bool,
     pub is_cover: bool,
+    pub is_verified: bool,
     pub score: i32,
 }
 
@@ -349,12 +351,21 @@ pub fn analyze(track: &TrackMeta) -> TrackSignals {
 
     let is_ai = explicit_ai_cover || raw_ai_generic;
 
+    let is_verified = !is_ai
+        && verified_registry::is_verified_artist_or_label(&track.artist, &track.album);
+    let is_suspicious_ai_channel =
+        !is_verified && verified_registry::is_suspicious_unverified_channel(&track.artist, &track.album);
+    let is_ai = is_ai || is_suspicious_ai_channel;
+
     let is_medley = contains_any_phrase(&padded, MEDLEY_PHRASES)
         || track.duration_sec > 600;
     let is_remix = contains_any_phrase(&padded, REMIX_PHRASES);
     let is_cover = contains_any_phrase(&padded, COVER_PHRASES);
 
     let mut score = if has_valid_cover_art(track) { 6 } else { -8 };
+    if is_verified {
+        score += 45;
+    }
     if track.duration_sec > 0 && track.duration_sec < 45 {
         score -= 20;
     }
@@ -380,6 +391,7 @@ pub fn analyze(track: &TrackMeta) -> TrackSignals {
         is_medley,
         is_remix,
         is_cover,
+        is_verified,
         score,
     }
 }
@@ -402,13 +414,20 @@ fn flag_label(signals: &TrackSignals) -> Option<&'static str> {
     }
 }
 
-/// Strict filter for charts & curated playlists: removes ALL AI tracks, medleys/liên khúc, and remixes.
+/// Strict filter for charts & curated playlists: removes ALL AI tracks, medleys/liên khúc, and remixes,
+/// and stamps `verified = Some(true)` on tracks from verified artists & major labels.
 pub fn filter_chart_tracks(tracks: Vec<TrackMeta>) -> Vec<TrackMeta> {
     tracks
         .into_iter()
-        .filter(|t| {
-            let s = analyze(t);
-            !s.is_ai && !s.is_medley && !s.is_remix
+        .filter_map(|mut t| {
+            let s = analyze(&t);
+            if s.is_ai || s.is_medley || s.is_remix {
+                return None;
+            }
+            if s.is_verified {
+                t.verified = Some(true);
+            }
+            Some(t)
         })
         .collect()
 }
@@ -490,6 +509,9 @@ pub fn filter_tracks(
 
     let mut out = Vec::with_capacity(kept.len());
     for (mut track, signals) in kept {
+        if signals.is_verified {
+            track.verified = Some(true);
+        }
         if track.reason.is_none() {
             track.reason = flag_label(&signals).map(str::to_owned);
         }
@@ -531,6 +553,7 @@ mod tests {
             cached: None,
             source: Some("ytmusic".into()),
             reason: None,
+            verified: None,
         }
     }
 

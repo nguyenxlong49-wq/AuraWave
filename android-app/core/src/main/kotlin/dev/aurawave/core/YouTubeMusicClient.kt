@@ -169,7 +169,8 @@ object YouTubeMusicClient {
             durationSec = durationSec,
             coverUrl = cover,
             isCachedOffline = false,
-            mediaUri = ""
+            mediaUri = "",
+            isVerified = VerifiedMusicRegistry.isVerified(artist, album)
         )
     }
 
@@ -255,7 +256,7 @@ object YouTubeMusicClient {
                 val track = parseResponsiveTrack(obj) ?: return@visit
                 if (!results.containsKey(track.videoId)) results[track.videoId] = track
             }
-            results.values.toList()
+            results.values.sortedByDescending { it.isVerified }
         }.getOrDefault(emptyList())
     }
 
@@ -312,10 +313,11 @@ object YouTubeMusicClient {
                     durationSec = durSec,
                     coverUrl = cover,
                     isCachedOffline = false,
-                    mediaUri = ""
+                    mediaUri = "",
+                    isVerified = VerifiedMusicRegistry.isVerified(artist, album)
                 )
             }
-            results.values.toList()
+            results.values.sortedByDescending { it.isVerified }
         }.getOrDefault(emptyList())
     }
 

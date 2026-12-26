@@ -27,6 +27,7 @@ pub fn starter_tracks() -> Vec<TrackMeta> {
             cached: None,
             source: Some("curated".into()),
             reason: None,
+            verified: Some(true),
         },
         TrackMeta {
             id: "4NRXx6U8ABQ".into(),
@@ -40,6 +41,7 @@ pub fn starter_tracks() -> Vec<TrackMeta> {
             cached: None,
             source: Some("curated".into()),
             reason: None,
+            verified: Some(true),
         },
         TrackMeta {
             id: "JGwWNGJdvx8".into(),
@@ -53,6 +55,7 @@ pub fn starter_tracks() -> Vec<TrackMeta> {
             cached: None,
             source: Some("curated".into()),
             reason: None,
+            verified: Some(true),
         },
         TrackMeta {
             id: "fHI8X4OXluQ".into(),
@@ -66,6 +69,7 @@ pub fn starter_tracks() -> Vec<TrackMeta> {
             cached: None,
             source: Some("curated".into()),
             reason: None,
+            verified: Some(true),
         },
     ]
 }
@@ -234,6 +238,7 @@ fn parse_responsive_item(renderer: &Value) -> Option<TrackMeta> {
         cached: None,
         source: Some("ytmusic".into()),
         reason: None,
+        verified: None,
     })
 }
 
@@ -613,6 +618,7 @@ fn collect_playlist_panel_tracks(
                                 cached: None,
                                 source: Some("ytmusic".into()),
                                 reason: Some(reason_tag.to_string()),
+                                verified: None,
                             });
                         }
                     }

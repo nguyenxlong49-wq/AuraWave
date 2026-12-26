@@ -64,7 +64,8 @@ data class Track(
     val album: String,
     val durationSec: Int,
     val coverUrl: String,
-    val isCachedOffline: Boolean
+    val isCachedOffline: Boolean,
+    val isVerified: Boolean = false
 )
 data class LyricLine(val timeSec: Double, val text: String)
 data class TasteSection(val title: String, val tracks: List<Track>)
@@ -99,7 +100,7 @@ data class ScreenState(
     val smartPlaylists: List<SmartPlaylistUi> = emptyList(),
     val smartRefreshing: Boolean = false,
     val downloadingIds: Set<String> = emptySet(),
-    val appVersion: String = "3.5",
+    val appVersion: String = "3.6",
     val updatePrompt: UpdatePromptState? = null
 )
 
@@ -885,7 +886,12 @@ private fun NowPlayingView(
             ) {
                 Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(track.title, color = T.Pearl, fontSize = 23.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(track.artist, color = T.Slate, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(track.artist, color = T.Slate, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (track.isVerified) {
+                            Icon(Icons.Rounded.Verified, "Nghệ sĩ tích xanh", Modifier.size(16.dp), tint = Color(0xFF38BDF8))
+                        }
+                    }
                 }
                 GlassSurface(
                     Modifier.size(40.dp).liquidClickable { actions.toggleFavorite(track) },
@@ -1459,7 +1465,12 @@ fun AlbumCard(track: Track, modifier: Modifier = Modifier, onClick: () -> Unit) 
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Artwork(track.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f), corner = 15.dp)
             Text(track.title, color = T.Pearl, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(track.artist, color = T.Slate, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(track.artist, color = T.Slate, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (track.isVerified) {
+                    Icon(Icons.Rounded.Verified, "Tích xanh", Modifier.size(13.dp), tint = Color(0xFF38BDF8))
+                }
+            }
         }
     }
 }
@@ -1501,7 +1512,12 @@ fun TrackRow(
         Column(Modifier.weight(1f).padding(horizontal = 11.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(track.title, color = if (active) T.Coral else T.Pearl, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val sub = if (track.isCachedOffline) "${track.artist} · Offline 0ms" else track.artist
-            Text(sub, color = T.Slate, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(sub, color = T.Slate, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (track.isVerified) {
+                    Icon(Icons.Rounded.Verified, "Nghệ sĩ / Công ty chủ quản tích xanh", Modifier.size(13.dp), tint = Color(0xFF38BDF8))
+                }
+            }
         }
         IconButton(onClick = onLike, modifier = Modifier.size(34.dp)) {
             Icon(

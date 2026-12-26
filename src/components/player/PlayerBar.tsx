@@ -16,6 +16,7 @@ import {
   Check,
   PlusCircle,
   Loader2,
+  BadgeCheck,
 } from 'lucide-react';
 import { RepeatMode, RightPanelMode, Track } from '../../types/music';
 import { formatTime } from '../../lib/api';
@@ -100,8 +101,11 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
                 <span className={styles.title} title={currentTrack.title}>
                   {currentTrack.title}
                 </span>
-                <span className={styles.artist} title={currentTrack.artist}>
-                  {currentTrack.artist}
+                <span className={styles.artist} title={currentTrack.artist} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{currentTrack.artist}</span>
+                  {currentTrack.verified && (
+                    <BadgeCheck size={13} style={{ color: '#38bdf8', flexShrink: 0 }} />
+                  )}
                 </span>
               </div>
             </button>

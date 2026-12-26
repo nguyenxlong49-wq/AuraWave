@@ -80,6 +80,7 @@ object TrackClassifier {
         if (medleyPhrases.any { words.contains(" $it ") }) return false
         if (remixPhrases.any { words.contains(" $it ") }) return false
         if (hasBracketedOrTaggedAi(combinedRaw)) return false
+        if (VerifiedMusicRegistry.isSuspiciousUnverifiedChannel(artist, album)) return false
         return !Regex("""(?i)\((cover|karaoke|lofi|live)\b|\[(cover|karaoke|lofi|live)\b""").containsMatchIn(title)
     }
 }

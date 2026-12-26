@@ -4,6 +4,7 @@ mod recommend;
 mod stream;
 mod track_filter;
 mod vault;
+mod verified_registry;
 mod ytmusic;
 
 use axum::{
@@ -604,6 +605,7 @@ async fn api_cache(State(state): State<SharedState>) -> impl IntoResponse {
             cached: Some(true),
             source: Some("ytmusic".into()),
             reason: None,
+            verified: None,
         })
         .collect();
     Json(json!({ "tracks": valid }))
@@ -686,6 +688,7 @@ async fn api_stream(
         cached: Some(true),
         source: Some("ytmusic".into()),
         reason: None,
+        verified: None,
     };
 
     stream::serve_audio_stream(state, video_id, meta, headers).await

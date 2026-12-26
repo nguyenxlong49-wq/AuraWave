@@ -10,6 +10,7 @@ export interface Track {
   cached?: boolean;
   source?: 'ytmusic' | 'jamendo' | 'curated';
   reason?: string;
+  verified?: boolean;
 }
 
 export interface SmartPlaylist {
