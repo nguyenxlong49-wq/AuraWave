@@ -98,7 +98,7 @@ data class ScreenState(
     val smartPlaylists: List<SmartPlaylistUi> = emptyList(),
     val smartRefreshing: Boolean = false,
     val downloadingIds: Set<String> = emptySet(),
-    val appVersion: String = "3.3",
+    val appVersion: String = "3.4",
     val updatePrompt: UpdatePromptState? = null
 )
 

@@ -152,18 +152,20 @@ object YouTubeMusicClient {
                 ?.optJSONObject("text")
         )
         val title = colText(0).trim()
-        if (title.isBlank() || !TrackClassifier.isOriginalCandidate(title)) return null
+        if (title.isBlank()) return null
         val metaRaw = colText(1)
         val parts = metaRaw.split("•").map { it.trim() }.filter { it.isNotBlank() }
         val artist = parts.firstOrNull { !it.equals("Bài hát", true) && !it.equals("Song", true) && !it.contains(":") }
             ?: "YouTube Music"
+        val album = parts.getOrNull(1)?.takeIf { !it.contains(":") }.orEmpty()
         val durationSec = parseDurationSec(metaRaw)
+        if (!TrackClassifier.isOriginalCandidate(title, artist, album, durationSec)) return null
         val cover = extractThumbnail(item, vid)
         return Track(
             videoId = vid,
             title = title,
             artist = artist,
-            album = parts.getOrNull(1)?.takeIf { !it.contains(":") }.orEmpty(),
+            album = album,
             durationSec = durationSec,
             coverUrl = cover,
             isCachedOffline = false,
@@ -260,7 +262,7 @@ object YouTubeMusicClient {
                 val vid = p.optString("videoId")
                 if (vid.length != 11 || vid == seedVideoId || results.containsKey(vid)) return@visit
                 val title = runsText(p.optJSONObject("title")).trim()
-                if (title.isBlank() || !TrackClassifier.isOriginalCandidate(title)) return@visit
+                if (title.isBlank()) return@visit
                 val byline = runsText(p.optJSONObject("longBylineText"))
                     .ifBlank { runsText(p.optJSONObject("shortBylineText")) }
                 val parts = byline.split("•").map { it.trim() }.filter { it.isNotBlank() }
@@ -269,6 +271,7 @@ object YouTubeMusicClient {
                 val durText = runsText(p.optJSONObject("lengthText"))
                 val durSec = parseDurationSec(durText)
                 if (durSec in 1..44) return@visit
+                if (!TrackClassifier.isOriginalCandidate(title, artist, album, durSec)) return@visit
                 val thumbs = p.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
                 val rawThumb = if (thumbs != null && thumbs.length() > 0) {
                     thumbs.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()

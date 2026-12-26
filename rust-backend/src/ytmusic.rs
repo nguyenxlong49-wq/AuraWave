@@ -310,9 +310,11 @@ pub async fn regional_chart(state: &SharedState) -> Vec<TrackMeta> {
         "context": web_remix_context()
     })).await else { return Vec::new() };
     let mut tracks = Vec::new();
-    collect_responsive_items(&playlist, &mut tracks, 50);
-    remember_tracks(state, &tracks).await;
-    tracks
+    collect_responsive_items(&playlist, &mut tracks, 60);
+    // Strictly remove AI tracks, medleys/liên khúc, and remixes from regional charts
+    let clean = crate::track_filter::filter_chart_tracks(tracks);
+    remember_tracks(state, &clean).await;
+    clean
 }
 
 #[cfg(test)]
@@ -547,10 +549,11 @@ pub async fn fetch_radio_mix(
         }
     }
 
-    if !out.is_empty() {
-        remember_tracks(state, &out).await;
+    let clean = crate::track_filter::filter_chart_tracks(out);
+    if !clean.is_empty() {
+        remember_tracks(state, &clean).await;
     }
-    out
+    clean
 }
 
 fn collect_playlist_panel_tracks(
