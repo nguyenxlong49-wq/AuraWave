@@ -1,0 +1,46 @@
+package dev.aurawave.app
+
+import androidx.compose.runtime.*
+import dev.aurawave.core.Track as CoreTrack
+import dev.aurawave.ui.*
+import dev.aurawave.ui.Track as UiTrack
+
+private fun CoreTrack.toUi() = UiTrack(videoId, title, artist, album, durationSec, coverUrl, isCachedOffline)
+
+@Composable
+fun AuraWaveHost(controller: DeviceController) {
+    val library by controller.library.collectAsState()
+    val playback by controller.playback.collectAsState()
+    val lyrics by controller.lyrics.collectAsState()
+    var searchText by remember { mutableStateOf("") }
+    val results by remember(searchText, library) { controller.instantSearch(searchText) }
+        .collectAsState(initial = dev.aurawave.core.SearchSuggestionState(searchText))
+    val all = (library.offline + library.favorites + library.recent + results.tracks).distinctBy { it.videoId }
+    fun resolve(track: UiTrack) = all.firstOrNull { it.videoId == track.videoId }
+    val actions = remember(controller, all) {
+        object : ScreenActions {
+            override fun playTrack(track: UiTrack, queue: List<UiTrack>) {
+                val item = resolve(track) ?: return
+                controller.playTrack(item, queue.mapNotNull(::resolve))
+            }
+            override fun togglePlay() = controller.togglePlay()
+            override fun seekTo(sec: Double) = controller.seekTo(sec)
+            override fun skipNext() = controller.skipNext()
+            override fun skipPrev() = controller.skipPrev()
+            override fun search(query: String) { searchText = query }
+            override fun downloadOffline(track: UiTrack) { resolve(track)?.let(controller::downloadOffline) }
+            override fun toggleFavorite(track: UiTrack) { resolve(track)?.let(controller::toggleFavorite) }
+        }
+    }
+    AuraWaveScreen(
+        ScreenState(
+            current = playback.track?.toUi(), playing = playback.playing,
+            positionSec = playback.positionSec, durationSec = playback.durationSec,
+            lyrics = lyrics.map { dev.aurawave.ui.LyricLine(it.timeSec, it.text) },
+            home = listOf(TasteSection("Nhạc trên thiết bị", library.offline.map { it.toUi() })),
+            search = SearchSuggestionState(searchText, results.tracks.map { it.toUi() }, results.keywords),
+            vault = VaultSummary(library.favorites.map { it.toUi() }, library.offline.map { it.toUi() }, library.recent.map { it.toUi() })
+        ),
+        actions
+    )
+}
