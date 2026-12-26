@@ -100,7 +100,7 @@ data class ScreenState(
     val smartPlaylists: List<SmartPlaylistUi> = emptyList(),
     val smartRefreshing: Boolean = false,
     val downloadingIds: Set<String> = emptySet(),
-    val appVersion: String = "3.6",
+    val appVersion: String = "3.7",
     val updatePrompt: UpdatePromptState? = null
 )
 
@@ -1076,11 +1076,6 @@ private fun KaraokeView(state: ScreenState, actions: ScreenActions, onClose: () 
                 verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
                 itemsIndexed(state.lyrics) { index, line ->
-                    val nextTime = if (index < state.lyrics.lastIndex) {
-                        state.lyrics[index + 1].timeSec
-                    } else {
-                        (line.timeSec + 5.0).coerceAtLeast(state.durationSec)
-                    }
                     val active = index == activeIndex
                     val passed = index < activeIndex
                     val dist = kotlin.math.abs(index - activeIndex)
@@ -1097,11 +1092,13 @@ private fun KaraokeView(state: ScreenState, actions: ScreenActions, onClose: () 
                         spring(dampingRatio = 0.78f, stiffness = 340f),
                         label = "lyrScale"
                     )
-                    val lineProgress = if (active) {
-                        ((displayPosSec - line.timeSec) / (nextTime - line.timeSec).coerceAtLeast(0.7)).toFloat().coerceIn(0f, 1f)
-                    } else 0f
 
-                    Column(
+                    Text(
+                        line.text,
+                        color = T.Pearl,
+                        fontSize = if (active) 26.sp else 21.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                        lineHeight = if (active) 34.sp else 28.sp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
@@ -1110,34 +1107,8 @@ private fun KaraokeView(state: ScreenState, actions: ScreenActions, onClose: () 
                                 scaleY = animScale
                                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                             }
-                            .clickable { actions.seekTo(line.timeSec) },
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            line.text,
-                            color = T.Pearl,
-                            fontSize = if (active) 26.sp else 21.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                            lineHeight = if (active) 34.sp else 28.sp
-                        )
-                        if (active) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth(0.55f)
-                                    .height(2.5.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.12f))
-                            ) {
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth(lineProgress.coerceAtLeast(0.04f))
-                                        .fillMaxHeight()
-                                        .clip(CircleShape)
-                                        .background(Brush.horizontalGradient(listOf(T.Mint, T.Coral)))
-                                )
-                            }
-                        }
-                    }
+                            .clickable { actions.seekTo(line.timeSec) }
+                    )
                 }
             }
         }
