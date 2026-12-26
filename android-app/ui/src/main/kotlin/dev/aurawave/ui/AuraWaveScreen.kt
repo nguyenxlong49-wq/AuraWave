@@ -91,6 +91,7 @@ data class ScreenState(
     val durationSec: Double = 0.0,
     val home: List<TasteSection> = emptyList(),
     val lyrics: List<LyricLine> = emptyList(),
+    val lyricsLoading: Boolean = false,
     val search: SearchSuggestionState = SearchSuggestionState(),
     val vault: VaultSummary = VaultSummary(emptyList(), emptyList(), emptyList()),
     val trendingVn: List<Track> = emptyList(),
@@ -98,7 +99,7 @@ data class ScreenState(
     val smartPlaylists: List<SmartPlaylistUi> = emptyList(),
     val smartRefreshing: Boolean = false,
     val downloadingIds: Set<String> = emptySet(),
-    val appVersion: String = "3.4",
+    val appVersion: String = "3.5",
     val updatePrompt: UpdatePromptState? = null
 )
 
@@ -977,9 +978,37 @@ private fun NowPlayingView(
 @Composable
 private fun KaraokeView(state: ScreenState, actions: ScreenActions, onClose: () -> Unit) {
     val listState = rememberLazyListState()
-    val activeIndex = state.lyrics.indexOfLast { it.timeSec <= state.positionSec }
-    LaunchedEffect(activeIndex) {
-        if (activeIndex >= 0) listState.animateScrollToItem(activeIndex.coerceAtLeast(0))
+
+    // 60/120Hz frame-interpolated playback clock so lyrics glide smoothly on the exact beat
+    var smoothPosSec by remember(state.current?.videoId) { mutableStateOf(state.positionSec) }
+    val latestPos by rememberUpdatedState(state.positionSec)
+    val latestPlaying by rememberUpdatedState(state.playing)
+
+    LaunchedEffect(state.current?.videoId, state.positionSec, state.playing) {
+        smoothPosSec = state.positionSec
+        if (!state.playing) return@LaunchedEffect
+        val anchorPos = state.positionSec
+        val anchorNanos = System.nanoTime()
+        while (latestPlaying) {
+            withFrameNanos { frameNanos ->
+                val elapsedSec = (frameNanos - anchorNanos).coerceAtLeast(0L) / 1_000_000_000.0
+                val predicted = anchorPos + elapsedSec
+                // Stay tightly locked to ExoPlayer while gliding smoothly between 100ms ticks
+                smoothPosSec = if (kotlin.math.abs(predicted - latestPos) > 0.45) latestPos else predicted
+            }
+        }
+    }
+
+    // Gentle +0.14s melodic lead-in (Apple Music style) so line blooms right as vocals enter
+    val displayPosSec = smoothPosSec + 0.14
+    val activeIndex = remember(state.lyrics, displayPosSec) {
+        state.lyrics.indexOfLast { it.timeSec <= displayPosSec }
+    }
+
+    LaunchedEffect(activeIndex, state.current?.videoId) {
+        if (activeIndex >= 0) {
+            listState.animateScrollToItem(index = activeIndex, scrollOffset = -210)
+        }
     }
 
     Column(
@@ -1019,41 +1048,90 @@ private fun KaraokeView(state: ScreenState, actions: ScreenActions, onClose: () 
 
         if (state.lyrics.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("Đang tải lời Karaoke đồng bộ...", color = T.Slate, fontSize = 15.sp)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        if (state.lyricsLoading) "Đang tải lời Karaoke đồng bộ..." else "Chưa có lời đồng bộ cho bài hát này",
+                        color = T.Slate,
+                        fontSize = 15.sp
+                    )
+                    if (!state.lyricsLoading) {
+                        GlassChip("Nhập file .lrc", true, actions::importLyrics)
+                    }
+                }
             }
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 18.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
+                contentPadding = PaddingValues(top = 72.dp, bottom = 140.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
                 itemsIndexed(state.lyrics) { index, line ->
-                    val active = state.positionSec >= line.timeSec &&
-                        (index == state.lyrics.lastIndex || state.positionSec < state.lyrics[index + 1].timeSec)
+                    val nextTime = if (index < state.lyrics.lastIndex) {
+                        state.lyrics[index + 1].timeSec
+                    } else {
+                        (line.timeSec + 5.0).coerceAtLeast(state.durationSec)
+                    }
+                    val active = index == activeIndex
+                    val passed = index < activeIndex
                     val dist = kotlin.math.abs(index - activeIndex)
                     val targetAlpha = when {
                         active -> 1f
-                        dist == 1 -> 0.44f
-                        dist == 2 -> 0.26f
-                        else -> 0.16f
+                        !passed && dist == 1 -> 0.50f
+                        passed && dist == 1 -> 0.30f
+                        dist == 2 -> 0.24f
+                        else -> 0.14f
                     }
-                    val animAlpha by animateFloatAsState(targetAlpha, tween(280), label = "lyrAlpha")
-                    val animScale by animateFloatAsState(if (active) 1.03f else 0.98f, spring(0.75f, 360f), label = "lyrScale")
-                    Text(
-                        line.text,
-                        color = T.Pearl,
-                        fontSize = if (active) 27.sp else 21.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                        lineHeight = if (active) 35.sp else 28.sp,
+                    val animAlpha by animateFloatAsState(targetAlpha, tween(260, easing = FastOutSlowInEasing), label = "lyrAlpha")
+                    val animScale by animateFloatAsState(
+                        if (active) 1.04f else 0.97f,
+                        spring(dampingRatio = 0.78f, stiffness = 340f),
+                        label = "lyrScale"
+                    )
+                    val lineProgress = if (active) {
+                        ((displayPosSec - line.timeSec) / (nextTime - line.timeSec).coerceAtLeast(0.7)).toFloat().coerceIn(0f, 1f)
+                    } else 0f
+
+                    Column(
                         modifier = Modifier
+                            .fillMaxWidth()
                             .graphicsLayer {
                                 alpha = animAlpha
                                 scaleX = animScale
                                 scaleY = animScale
                                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                             }
-                            .clickable { actions.seekTo(line.timeSec) }
-                    )
+                            .clickable { actions.seekTo(line.timeSec) },
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            line.text,
+                            color = T.Pearl,
+                            fontSize = if (active) 26.sp else 21.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                            lineHeight = if (active) 34.sp else 28.sp
+                        )
+                        if (active) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(0.55f)
+                                    .height(2.5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.12f))
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(lineProgress.coerceAtLeast(0.04f))
+                                        .fillMaxHeight()
+                                        .clip(CircleShape)
+                                        .background(Brush.horizontalGradient(listOf(T.Mint, T.Coral)))
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1115,25 +1193,86 @@ private fun SearchView(state: ScreenState, actions: ScreenActions) {
         }
 
         if (state.search.query.isBlank()) {
-            Text("Khám phá theo tâm trạng", color = T.Pearl, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            val moods = listOf(
-                "Thịnh hành VN" to Color(0xFFFF375F),
-                "Indie Đêm Khuya" to Color(0xFF6366F1),
-                "V-Pop Tuyển Chọn" to Color(0xFFF97316),
-                "Acoustic & Lofi" to Color(0xFF14B8A6)
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                moods.chunked(2).forEach { pair ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        pair.forEach { (mood, tint) ->
-                            GlassSurface(
-                                Modifier.weight(1f).height(62.dp).liquidClickable { actions.search(mood) },
-                                tint = tint,
-                                cornerRadius = 18.dp
-                            ) {
-                                Text(mood, Modifier.align(Alignment.CenterStart).padding(horizontal = 14.dp), color = T.Pearl, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+            val autoKeywords = remember(state.trendingVn, state.vault.favorites, state.vault.recent) {
+                val artists = (state.vault.favorites + state.vault.recent + state.trendingVn)
+                    .mapNotNull { it.artist.split(',').firstOrNull()?.trim() }
+                    .filter { it.length >= 2 && !it.equals("YouTube Music", true) }
+                    .distinct()
+                    .take(6)
+                artists.ifEmpty { listOf("Sơn Tùng M-TP", "Đen Vâu", "HIEUTHUHAI", "Vũ.", "Wren Evans") }
+            }
+            val suggestedSongs = remember(state.smartPlaylists, state.trendingVn) {
+                (state.smartPlaylists.firstOrNull()?.tracks.orEmpty() + state.trendingVn)
+                    .distinctBy { it.videoId }
+                    .take(6)
+            }
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    Text("Đề xuất tìm kiếm nhanh", color = T.Pearl, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+                item {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        autoKeywords.forEach { kw ->
+                            GlassChip(kw, false) { actions.search(kw) }
+                        }
+                    }
+                }
+                item {
+                    Text("Khám phá theo tâm trạng", color = T.Pearl, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+                item {
+                    val moods = listOf(
+                        "Thịnh hành VN" to Color(0xFFFF375F),
+                        "Indie Đêm Khuya" to Color(0xFF6366F1),
+                        "V-Pop Tuyển Chọn" to Color(0xFFF97316),
+                        "Acoustic Việt" to Color(0xFF14B8A6)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        moods.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                pair.forEach { (mood, tint) ->
+                                    GlassSurface(
+                                        Modifier.weight(1f).height(58.dp).liquidClickable { actions.search(mood) },
+                                        tint = tint,
+                                        cornerRadius = 18.dp
+                                    ) {
+                                        Text(mood, Modifier.align(Alignment.CenterStart).padding(horizontal = 14.dp), color = T.Pearl, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
                             }
                         }
+                    }
+                }
+                if (suggestedSongs.isNotEmpty()) {
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Bài hát đề xuất cho bạn", color = T.Pearl, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text("Lọc sạch nhạc AI", color = T.Mint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    items(suggestedSongs, key = { "sug-${it.videoId}" }) { track ->
+                        TrackRow(
+                            track = track,
+                            rankPrefix = null,
+                            active = track.videoId == state.current?.videoId,
+                            playing = state.playing && track.videoId == state.current?.videoId,
+                            liked = state.vault.favorites.any { it.videoId == track.videoId },
+                            downloading = track.videoId in state.downloadingIds,
+                            onPlay = { actions.playTrack(track, suggestedSongs) },
+                            onDownload = { actions.downloadOffline(track) },
+                            onDelete = { actions.deleteOffline(track) },
+                            onLike = { actions.toggleFavorite(track) }
+                        )
                     }
                 }
             }
@@ -1143,30 +1282,52 @@ private fun SearchView(state: ScreenState, actions: ScreenActions) {
                     Modifier.fillMaxSize().padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    item { Text("Gợi ý tức thì · Chỉ bản gốc", color = T.Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
-                    items(state.search.keywords.take(3)) { kw ->
+                    item {
                         Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { actions.search(kw) }.padding(vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Search, null, Modifier.size(14.dp), tint = T.Muted)
-                            Text(kw, color = T.Pearl.copy(alpha = 0.92f), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Tự động đề xuất · Chỉ bản gốc", color = T.Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Đã chặn AI & Bìa AI", color = T.Mint, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                    items(state.search.tracks, key = { "sr-${it.videoId}" }) { track ->
-                        TrackRow(
-                            track = track,
-                            rankPrefix = null,
-                            active = track.videoId == state.current?.videoId,
-                            playing = state.playing && track.videoId == state.current?.videoId,
-                            liked = state.vault.favorites.any { it.videoId == track.videoId },
-                            downloading = track.videoId in state.downloadingIds,
-                            onPlay = { actions.playTrack(track, state.search.tracks) },
-                            onDownload = { actions.downloadOffline(track) },
-                            onDelete = { actions.deleteOffline(track) },
-                            onLike = { actions.toggleFavorite(track) }
-                        )
+                    if (state.search.keywords.isNotEmpty()) {
+                        item {
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                state.search.keywords.take(6).forEach { kw ->
+                                    GlassChip(kw, false) { actions.search(kw) }
+                                }
+                            }
+                        }
+                    }
+                    if (state.search.tracks.isEmpty()) {
+                        item {
+                            Text(
+                                "Đang tìm & đề xuất bài hát bản gốc cho \"${state.search.query}\"...",
+                                color = T.Slate,
+                                fontSize = 12.5.sp,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                    } else {
+                        items(state.search.tracks, key = { "sr-${it.videoId}" }) { track ->
+                            TrackRow(
+                                track = track,
+                                rankPrefix = null,
+                                active = track.videoId == state.current?.videoId,
+                                playing = state.playing && track.videoId == state.current?.videoId,
+                                liked = state.vault.favorites.any { it.videoId == track.videoId },
+                                downloading = track.videoId in state.downloadingIds,
+                                onPlay = { actions.playTrack(track, state.search.tracks) },
+                                onDownload = { actions.downloadOffline(track) },
+                                onDelete = { actions.deleteOffline(track) },
+                                onLike = { actions.toggleFavorite(track) }
+                            )
+                        }
                     }
                 }
             }

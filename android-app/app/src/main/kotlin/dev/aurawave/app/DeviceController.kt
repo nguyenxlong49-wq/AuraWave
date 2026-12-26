@@ -37,6 +37,8 @@ class DeviceController(private val context: Context) : AuraWaveController {
     private val mutableLibrary = MutableStateFlow(VaultSummary())
     private val mutableLyrics = MutableStateFlow<List<LyricLine>>(emptyList())
     val lyrics = mutableLyrics.asStateFlow()
+    private val mutableLyricsLoading = MutableStateFlow(false)
+    val lyricsLoading = mutableLyricsLoading.asStateFlow()
     private val mutableChart = MutableStateFlow<List<Track>>(emptyList())
     val chart = mutableChart.asStateFlow()
     private val mutableSmartPlaylists = MutableStateFlow<List<SmartPlaylist>>(emptyList())
@@ -68,7 +70,7 @@ class DeviceController(private val context: Context) : AuraWaveController {
     private val tick = object : Runnable {
         override fun run() {
             if (player?.isPlaying == true) updatePlayback()
-            handler.postDelayed(this, 500)
+            handler.postDelayed(this, 100)
         }
     }
 
@@ -256,18 +258,42 @@ class DeviceController(private val context: Context) : AuraWaveController {
         persistVault(updated)
     }
 
+    private fun ensureLyricsLoaded(track: Track, isCurrent: Boolean = true) {
+        val cached = lyricsByTrack[track.videoId] ?: LrcLibClient.getCached(track.videoId)
+        if (cached != null) {
+            lyricsByTrack[track.videoId] = cached
+            if (isCurrent) {
+                mutableLyrics.value = cached
+                mutableLyricsLoading.value = false
+            }
+            return
+        }
+        if (isCurrent) {
+            mutableLyrics.value = emptyList()
+            mutableLyricsLoading.value = true
+        }
+        if (!lyricRequests.add(track.videoId)) return
+        scope.launch {
+            val lines = LrcLibClient.find(track)
+            lyricsByTrack[track.videoId] = lines
+            lyricRequests.remove(track.videoId)
+            if (mutablePlayback.value.track?.videoId == track.videoId) {
+                mutableLyrics.value = lines
+                mutableLyricsLoading.value = false
+            }
+        }
+    }
+
     private fun updatePlayback() {
         val p = player ?: return
         val mediaId = p.currentMediaItem?.mediaId
         val track = (if (mediaId != null) tracks[mediaId] else null) ?: mutablePlayback.value.track
-        if (track != null && track.videoId !in lyricsByTrack && lyricRequests.add(track.videoId)) {
-            scope.launch {
-                val lines = LrcLibClient.find(track)
-                if (track.videoId !in lyricsByTrack) lyricsByTrack[track.videoId] = lines
-                updatePlayback()
-            }
+        if (track != null && track.videoId !in lyricsByTrack) {
+            ensureLyricsLoaded(track, isCurrent = true)
+        } else if (track != null) {
+            mutableLyrics.value = lyricsByTrack[track.videoId].orEmpty()
+            mutableLyricsLoading.value = false
         }
-        mutableLyrics.value = lyricsByTrack[track?.videoId].orEmpty()
         val dur = p.duration.coerceAtLeast(0) / 1000.0
         mutablePlayback.value = PlaybackState(
             track = track,
@@ -298,8 +324,13 @@ class DeviceController(private val context: Context) : AuraWaveController {
         currentQueue = list
         currentQueueIndex = list.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0)
 
-        // Immediately reflect selected track in UI while resolving stream
+        // Immediately reflect selected track & start loading lyrics in parallel with audio stream!
         mutablePlayback.value = PlaybackState(track, false, 0.0, track.durationSec.toDouble())
+        ensureLyricsLoaded(track, isCurrent = true)
+        // Pre-fetch next track lyrics in background for instant 0ms lyrics on track change
+        list.getOrNull(currentQueueIndex + 1)?.let { nextTrack ->
+            ensureLyricsLoaded(nextTrack, isCurrent = false)
+        }
         val old = mutableLibrary.value
         val updatedRecent = (listOf(track) + old.recent.filterNot { it.videoId == track.videoId }).take(50)
         mutableLibrary.value = old.copy(recent = updatedRecent)
@@ -395,19 +426,38 @@ class DeviceController(private val context: Context) : AuraWaveController {
         emit(local)
         if (trimmed.isEmpty()) return@flow
 
-        delay(220)
-        val (remoteKeywords, remoteSongs) = coroutineScope {
-            val kwJob = async { YouTubeMusicClient.suggestions(trimmed) }
-            val songsJob = async { YouTubeMusicClient.searchSongs(trimmed, 15) }
-            kwJob.await() to songsJob.await()
+        delay(130)
+        // Stage 1 (~120ms): Instant autocomplete keywords + instant song suggestions
+        val (remoteKeywords, instantSongs) = YouTubeMusicClient.suggestBundle(trimmed)
+        val cleanInstant = (local.tracks + instantSongs)
+            .filter { TrackClassifier.isOriginalCandidate(it.title, it.artist, it.album, it.durationSec) }
+            .distinctBy { it.videoId }
+            .map { t ->
+                val enriched = t.copy(isCachedOffline = findOfflineFile(t.videoId) != null)
+                tracks[enriched.videoId] = enriched
+                enriched
+            }
+        val mergedKeywords = (remoteKeywords + local.keywords)
+            .filter { TrackClassifier.isOriginalCandidate(it) }
+            .distinct()
+            .take(6)
+        emit(SearchSuggestionState(trimmed, cleanInstant, mergedKeywords))
+
+        // Stage 2: Full original-only song results (for 1-2 char queries, use top autocomplete keyword!)
+        val searchTarget = if (trimmed.length <= 2 && mergedKeywords.isNotEmpty()) {
+            mergedKeywords.first()
+        } else {
+            trimmed
         }
-        val mergedTracks = (local.tracks + remoteSongs).distinctBy { it.videoId }.map { t ->
-            val offline = findOfflineFile(t.videoId) != null
-            val enriched = t.copy(isCachedOffline = offline)
-            tracks[enriched.videoId] = enriched
-            enriched
-        }
-        val mergedKeywords = (remoteKeywords + local.keywords).distinct().take(6)
+        val remoteSongs = YouTubeMusicClient.searchSongs(searchTarget, 16)
+        val mergedTracks = (cleanInstant + remoteSongs)
+            .filter { TrackClassifier.isOriginalCandidate(it.title, it.artist, it.album, it.durationSec) }
+            .distinctBy { it.videoId }
+            .map { t ->
+                val enriched = t.copy(isCachedOffline = findOfflineFile(t.videoId) != null)
+                tracks[enriched.videoId] = enriched
+                enriched
+            }
         emit(SearchSuggestionState(trimmed, mergedTracks, mergedKeywords))
     }
 

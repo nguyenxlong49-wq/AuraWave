@@ -203,19 +203,42 @@ object YouTubeMusicClient {
         if (chartTracks.isNotEmpty()) chartTracks else searchSongs("nhạc trẻ V-Pop hot nhất", 20)
     }
 
-    suspend fun suggestions(query: String): List<String> = withContext(Dispatchers.IO) {
-        if (query.isBlank()) return@withContext emptyList()
+    suspend fun suggestions(query: String): List<String> = suggestBundle(query).first
+
+    /**
+     * 1-character instant autocomplete returning BOTH clean keyword suggestions AND instant song cards
+     * directly from YouTube Music's get_search_suggestions endpoint (~120ms), excluding AI/cover/medley/remix.
+     */
+    suspend fun suggestBundle(query: String): Pair<List<String>, List<Track>> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext emptyList<String>() to emptyList()
         runCatching {
             val payload = JSONObject().put("input", query).put("context", webRemixContext())
             val json = postJson("https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false", payload)
-            val out = linkedSetOf<String>()
+            val keywords = linkedSetOf<String>()
+            val songs = linkedMapOf<String, Track>()
             visit(json) { obj ->
-                val sug = obj.optJSONObject("searchSuggestionRenderer") ?: return@visit
-                val text = runsText(sug.optJSONObject("suggestion")).trim()
-                if (text.isNotBlank() && out.size < 6) out.add(text)
+                val sug = obj.optJSONObject("searchSuggestionRenderer")
+                if (sug != null) {
+                    val navQuery = sug.optJSONObject("navigationEndpoint")
+                        ?.optJSONObject("searchEndpoint")
+                        ?.optString("query")
+                        .orEmpty()
+                        .trim()
+                    val text = navQuery.ifBlank { runsText(sug.optJSONObject("suggestion")).trim() }
+                    if (text.isNotBlank() && TrackClassifier.isOriginalCandidate(text) && keywords.size < 6) {
+                        keywords.add(text)
+                    }
+                    return@visit
+                }
+                if (songs.size < 6) {
+                    val track = parseResponsiveTrack(obj)
+                    if (track != null && !songs.containsKey(track.videoId)) {
+                        songs[track.videoId] = track
+                    }
+                }
             }
-            out.toList()
-        }.getOrDefault(emptyList())
+            keywords.toList() to songs.values.toList()
+        }.getOrDefault(emptyList<String>() to emptyList())
     }
 
     suspend fun searchSongs(query: String, limit: Int = 18): List<Track> = withContext(Dispatchers.IO) {

@@ -17,6 +17,7 @@ fun AuraWaveHost(
     val library by controller.library.collectAsState()
     val playback by controller.playback.collectAsState()
     val lyrics by controller.lyrics.collectAsState()
+    val lyricsLoading by controller.lyricsLoading.collectAsState()
     val chart by controller.chart.collectAsState()
     val smartPlaylists by controller.smartPlaylists.collectAsState()
     val smartRefreshing by controller.smartRefreshing.collectAsState()
@@ -63,6 +64,7 @@ fun AuraWaveHost(
             positionSec = playback.positionSec,
             durationSec = playback.durationSec,
             lyrics = lyrics.map { dev.aurawave.ui.LyricLine(it.timeSec, it.text) },
+            lyricsLoading = lyricsLoading,
             trendingVn = chart.map { it.toUi() },
             taste = tastePool,
             smartPlaylists = smartPlaylists.map { sp ->

@@ -19,11 +19,14 @@ class TrackClassifierTest {
         assertFalse(TrackClassifier.isOriginalCandidate("Bên Trên Tầng Lầu (Sped Up)"))
         assertFalse(TrackClassifier.isOriginalCandidate("Bài Hát Hay", "DJ Mix Official"))
 
-        // AI music & AI covers
+        // AI music & AI covers ("nhạc AI" & "bìa AI")
         assertFalse(TrackClassifier.isOriginalCandidate("Bài hát (AI Cover)"))
+        assertFalse(TrackClassifier.isOriginalCandidate("Bìa AI - Em Của Ngày Hôm Qua"))
+        assertFalse(TrackClassifier.isOriginalCandidate("Bìa Bài Hát AI: Nơi Này Có Anh"))
         assertFalse(TrackClassifier.isOriginalCandidate("Đêm Mưa [Suno AI]"))
         assertFalse(TrackClassifier.isOriginalCandidate("Mùa Đông Không Lạnh", "Ca Sĩ AI Official"))
         assertFalse(TrackClassifier.isOriginalCandidate("Nhạc AI Buồn 2026"))
+        assertFalse(TrackClassifier.isOriginalCandidate("Hát Hay - AI"))
 
         // Legitimate original Vietnamese songs (including pronoun "Ai")
         assertTrue(TrackClassifier.isOriginalCandidate("Ai Là Người Ta (Official MV)", "Hà Anh Tuấn", "Single", 245))

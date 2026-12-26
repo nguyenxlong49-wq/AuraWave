@@ -1,38 +1,75 @@
 package dev.aurawave.core
 
 data class LyricCandidate(
-    val title: String, val artist: String, val duration: Double,
+    val title: String,
+    val artist: String,
+    val duration: Double,
     val syncedLyrics: String
 )
 
 object LyricsMatcher {
-    private fun coreTitle(title: String): String {
-        val aliases = title.replace("đi chốn với anh", "Đưa Nhau Đi Trốn", ignoreCase = true)
+    private fun applyAliases(title: String): String =
+        title.replace("đi chốn với anh", "Đưa Nhau Đi Trốn", ignoreCase = true)
             .replace("đi trốn với anh", "Đưa Nhau Đi Trốn", ignoreCase = true)
             .replace("đi chốn", "đi trốn", ignoreCase = true)
-        return TrackClassifier.fold(
-            aliases.substringBefore(" | ").substringBefore(" // ")
-                .replace(Regex("""\([^)]*\)|\[[^]]*]"""), " ")
-                .replace(Regex("""(?i)official (music video|audio|lyric video)|\bmv\b"""), " ")
-        )
+
+    fun cleanQueryTitle(title: String): String {
+        return applyAliases(title)
+            .substringBefore(" | ")
+            .substringBefore(" // ")
+            .replace(Regex("""\([^)]*\)|\[[^]]*]"""), " ")
+            .replace(Regex("""(?i)\b(ft\.?|feat\.?|featuring)\b.*$"""), " ")
+            .replace(Regex("""(?i)official (music video|audio|lyric video|mv)|\bmv\b"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
     }
+
+    fun cleanLeadArtist(artist: String): String {
+        val raw = artist.split(',', ';', '&', '•')
+            .firstOrNull()
+            ?.replace(Regex("""(?i)\s*-\s*topic$"""), "")
+            ?.replace(Regex("""(?i)\s*official$"""), "")
+            ?.trim()
+            .orEmpty()
+        return if (raw.equals("YouTube Music", true) || raw.equals("Unknown Artist", true)) "" else raw
+    }
+
+    private fun coreTitle(title: String): String = TrackClassifier.fold(cleanQueryTitle(title))
+
+    private fun artistMatches(trackArtist: String, candidateArtist: String): Boolean {
+        val left = TrackClassifier.fold(cleanLeadArtist(trackArtist))
+        val right = TrackClassifier.fold(cleanLeadArtist(candidateArtist))
+        if (left.isBlank()) return true
+        if (right.isBlank()) return false
+        if (left == right) return true
+        // Allow "den" <-> "den vau" or "son tung" <-> "son tung m tp" when one is a word-boundary prefix
+        val leftPadded = " $left "
+        val rightPadded = " $right "
+        if (left.length >= 3 && rightPadded.contains(leftPadded)) return true
+        if (right.length >= 3 && leftPadded.contains(rightPadded)) return true
+        return false
+    }
+
     fun best(track: Track, candidates: List<LyricCandidate>): LyricCandidate? {
         val title = coreTitle(track.title)
-        val artist = TrackClassifier.fold(track.artist)
         if (title.isBlank()) return null
         return candidates.asSequence().filter {
-            coreTitle(it.title) == title && it.syncedLyrics.isNotBlank() &&
-                (artist.isBlank() || TrackClassifier.fold(it.artist) == artist) &&
-                (track.durationSec <= 20 || it.duration <= 20 || kotlin.math.abs(it.duration - track.durationSec) <= 35)
+            coreTitle(it.title) == title &&
+                it.syncedLyrics.isNotBlank() &&
+                artistMatches(track.artist, it.artist) &&
+                (track.durationSec <= 20 || it.duration <= 20 || kotlin.math.abs(it.duration - track.durationSec) <= 25)
         }.minByOrNull {
-            val duration = if (track.durationSec > 20 && it.duration > 20)
-                kotlin.math.abs(it.duration - track.durationSec) else 15.0
-            duration + versionPenalty(track.title, it.title)
+            val durationDelta = if (track.durationSec > 20 && it.duration > 20) {
+                kotlin.math.abs(it.duration - track.durationSec)
+            } else 12.0
+            val exactArtistBonus = if (TrackClassifier.fold(it.artist) == TrackClassifier.fold(track.artist)) 0.0 else 4.0
+            durationDelta * 3.0 + exactArtistBonus + versionPenalty(track.title, it.title)
         }
     }
+
     private fun versionPenalty(a: String, b: String): Double {
         val left = TrackClassifier.fold(a).split(" ")
         val right = TrackClassifier.fold(b).split(" ")
-        return listOf("chill", "remix", "lofi", "live").count { (it in left) != (it in right) } * 25.0
+        return listOf("chill", "remix", "lofi", "live", "acoustic").count { (it in left) != (it in right) } * 25.0
     }
 }
