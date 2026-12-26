@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -17,8 +18,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -44,7 +52,9 @@ data class ScreenState(
     val positionSec: Double = 0.0, val durationSec: Double = 0.0,
     val home: List<TasteSection> = emptyList(), val lyrics: List<LyricLine> = emptyList(),
     val search: SearchSuggestionState = SearchSuggestionState(),
-    val vault: VaultSummary = VaultSummary(emptyList(), emptyList(), emptyList())
+    val vault: VaultSummary = VaultSummary(emptyList(), emptyList(), emptyList()),
+    val trendingVn: List<Track> = emptyList(),
+    val taste: List<Track> = emptyList()
 )
 
 interface ScreenActions {
@@ -70,7 +80,32 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (page) {
                         Page.HOME -> LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            item { PageTitle("Trang chủ", "AuraWave") }
+                            item { PageTitle("Trang chủ", "Chào mừng đến với AuraWave") }
+                            item {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    GlassChip("Khám phá", true) { }
+                                    GlassChip("Đã thích", false) { page = Page.LIBRARY; libraryTab = 0 }
+                                    GlassChip("Offline", false) { page = Page.LIBRARY; libraryTab = 1 }
+                                }
+                            }
+                            item { Text("Hợp gu của bạn", color = T.Pearl, fontSize = 20.sp, fontWeight = FontWeight.Medium) }
+                            if (state.taste.isEmpty()) {
+                                item { Text("Thêm nhạc để bắt đầu khám phá.", color = T.Slate, fontSize = 13.sp) }
+                            } else {
+                                items(state.taste, key = { "taste-" + it.videoId }) { track ->
+                                    TasteCard(track, "của bạn") { actions.playTrack(track, state.taste) }
+                                }
+                            }
+                            item { Text("Top 20 Thịnh hành VN", color = T.Pearl, fontSize = 20.sp, fontWeight = FontWeight.Medium) }
+                            if (state.trendingVn.isEmpty()) {
+                                item { Text("Chưa có dữ liệu bảng xếp hạng.", color = T.Slate, fontSize = 13.sp) }
+                            } else {
+                                items(state.trendingVn.take(20), key = { "chart-" + it.videoId }) { track ->
+                                    TrackRow(track, track == state.current, track in state.vault.favorites,
+                                        { actions.playTrack(track, state.trendingVn.take(20)) },
+                                        { actions.downloadOffline(track) }, { actions.toggleFavorite(track) })
+                                }
+                            }
                             state.home.forEach { section ->
                                 item { Text(section.title, color = T.Pearl, fontSize = 20.sp, fontWeight = FontWeight.Medium) }
                                 items(section.tracks, key = { section.title + it.videoId }) { track ->
@@ -91,6 +126,11 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
                                 leadingIcon = { Icon(Icons.Rounded.Search, null) },
                                 shape = RoundedCornerShape(24.dp)
                             )
+                            Row(Modifier.padding(vertical = 8.dp)) { GlassChip("Chỉ bản gốc", true) { } }
+                            if (state.search.query.isBlank()) {
+                                Text("Tâm trạng", color = T.Pearl, fontSize = 18.sp)
+                                MoodGrid(actions::search)
+                            }
                             LazyColumn {
                                 items(state.search.keywords) { word ->
                                     GlassChip(word, false) { actions.search(word) }
@@ -104,16 +144,18 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
                         }
                         Page.LIBRARY -> Column {
                             PageTitle("Thư viện Vault", "Bộ sưu tập của bạn")
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("Đã thích", "Offline", "Gần đây").forEachIndexed { index, label ->
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("Đã thích", "Offline", "Gần đây", "Tất cả").forEachIndexed { index, label ->
                                     GlassChip(label, libraryTab == index) { libraryTab = index }
                                 }
                             }
                             val tracks = when (libraryTab) {
                                 0 -> state.vault.favorites
                                 1 -> state.vault.offline
-                                else -> state.vault.recent
+                                2 -> state.vault.recent
+                                else -> (state.vault.favorites + state.vault.offline + state.vault.recent).distinctBy { it.videoId }
                             }
+                            Text("${tracks.size} bài hát", color = T.Slate, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
                             LazyColumn {
                                 items(tracks, key = { it.videoId }) { track ->
                                     TrackRow(track, track == state.current, track in state.vault.favorites,
@@ -132,6 +174,22 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
                 }
             }
             LaunchIntro()
+        }
+    }
+}
+
+@Composable
+private fun MoodGrid(search: (String) -> Unit) {
+    val moods = listOf("Chill", "V-Pop", "Acoustic", "Jazz", "Lofi", "R&B")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        moods.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { mood ->
+                    GlassSurface(Modifier.weight(1f).height(56.dp).clickable { search(mood) }) {
+                        Text(mood, Modifier.align(Alignment.Center), color = T.Pearl, fontSize = 14.sp)
+                    }
+                }
+            }
         }
     }
 }
@@ -202,7 +260,7 @@ fun TasteCard(track: Track, reason: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun FloatingMiniPlayer(state: ScreenState, toggle: () -> Unit, open: () -> Unit) {
+fun FloatingMiniPlayer(state: ScreenState, toggle: () -> Unit, open: () -> Unit) {
     val track = state.current ?: return
     val shape = RoundedCornerShape(18.dp)
     Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(shape).background(T.Dock)
@@ -223,7 +281,7 @@ private fun FloatingMiniPlayer(state: ScreenState, toggle: () -> Unit, open: () 
 }
 
 @Composable
-private fun FloatingTabDock(selected: String, labels: Map<String, String>, onSelect: (String) -> Unit) {
+fun FloatingTabDock(selected: String, labels: Map<String, String>, onSelect: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(24.dp))
         .background(T.Dock).border(1.dp, T.Border, RoundedCornerShape(24.dp)).padding(6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -264,18 +322,26 @@ private fun NowPlaying(state: ScreenState, actions: ScreenActions, openLyrics: (
                 GlassOfflineBtn(track.isCachedOffline) { actions.downloadOffline(track) }
             }
             GlassChip("Lời Karaoke", false, openLyrics)
+            state.lyrics.lastOrNull { it.timeSec <= state.positionSec }?.let { line ->
+                Text(line.text, Modifier.padding(12.dp), color = T.Slate, fontSize = 14.sp)
+            }
         }
     }
 }
 
 @Composable
 private fun Karaoke(state: ScreenState, close: () -> Unit) {
+    val listState = rememberLazyListState()
+    val activeIndex = state.lyrics.indexOfLast { it.timeSec <= state.positionSec }
+    LaunchedEffect(activeIndex) {
+        if (activeIndex >= 0) listState.animateScrollToItem(activeIndex)
+    }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Lời Karaoke", color = T.Pearl, fontSize = 22.sp)
             Box(Modifier.alpha(.34f)) { GlassChip("Thu nhỏ", false, close) }
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(state.lyrics) { line ->
                 val index = state.lyrics.indexOf(line)
                 val active = state.positionSec >= line.timeSec &&
@@ -291,21 +357,42 @@ private fun Karaoke(state: ScreenState, close: () -> Unit) {
 private fun LaunchIntro() {
     var visible by remember { mutableStateOf(true) }
     val opacity = remember { Animatable(1f) }
+    val pulse = remember { Animatable(0f) }
+    val motionEnabled = remember { android.animation.ValueAnimator.areAnimatorsEnabled() }
     if (visible) {
         LaunchedEffect(Unit) {
-            delay(800)
-            opacity.animateTo(0f, tween(350))
+            if (motionEnabled) pulse.animateTo(1f, tween(1050)) else delay(200)
+            opacity.animateTo(0f, tween(if (motionEnabled) 500 else 150))
             visible = false
         }
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value }.background(T.BgDeep)
+        Box(Modifier.fillMaxSize().graphicsLayer {
+            alpha = opacity.value
+            val scale = 1f + (1f - opacity.value) * .035f
+            scaleX = scale
+            scaleY = scale
+        }.background(T.BgDeep)
             .clickable { visible = false }.semantics { contentDescription = "Bỏ qua mở đầu" },
             contentAlignment = Alignment.Center) {
+            Box(Modifier.size(220.dp).blur(24.dp).background(
+                Brush.radialGradient(listOf(T.Mint.copy(alpha = .09f), T.BgDeep))
+            ))
+            Canvas(Modifier.size(180.dp)) {
+                if (motionEnabled) {
+                    repeat(2) { index ->
+                        val phase = ((pulse.value * 1.8f + index * .5f) % 1f)
+                        drawCircle(T.Mint.copy(alpha = .22f * (1f - phase)),
+                            radius = 38.dp.toPx() + phase * 48.dp.toPx(), style = Stroke(1.dp.toPx()))
+                    }
+                }
+            }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 GlassSurface(Modifier.size(76.dp)) {
                     Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        listOf(14, 23, 32, 23, 14).forEach { h ->
-                            Box(Modifier.width(2.dp).height(h.dp).background(T.Mint, CircleShape))
+                        listOf(14, 23, 32, 23, 14).forEachIndexed { index, h ->
+                            val factor = if (motionEnabled) .78f + .22f *
+                                kotlin.math.sin(pulse.value * 12f + index * .8f).let { kotlin.math.abs(it) } else 1f
+                            Box(Modifier.width(2.dp).height((h * factor).dp).background(T.Mint, CircleShape))
                         }
                     }
                 }
