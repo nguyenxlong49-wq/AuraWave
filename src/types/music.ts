@@ -12,10 +12,20 @@ export interface Track {
   reason?: string;
 }
 
+export interface SmartPlaylist {
+  id: string;
+  title: string;
+  subtitle: string;
+  badge: string;
+  gradient: [string, string];
+  tracks: Track[];
+}
+
 export interface RecommendationsResponse {
   topArtists: string[];
   seedTitles: string[];
   tracks: Track[];
+  smartPlaylists?: SmartPlaylist[];
 }
 
 export interface LyricLine {

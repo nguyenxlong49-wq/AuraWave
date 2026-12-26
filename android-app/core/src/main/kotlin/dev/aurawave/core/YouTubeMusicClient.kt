@@ -235,6 +235,65 @@ object YouTubeMusicClient {
     }
 
     /**
+     * Fetches YouTube Music Collaborative Radio Mix (RDAMVM<seedVideoId>) for smart playlist generation.
+     */
+    suspend fun fetchRadioMix(seedVideoId: String, limit: Int = 12): List<Track> = withContext(Dispatchers.IO) {
+        if (seedVideoId.length != 11) return@withContext emptyList()
+        runCatching {
+            val payload = JSONObject()
+                .put("videoId", seedVideoId)
+                .put("playlistId", "RDAMVM$seedVideoId")
+                .put("isAudioOnly", true)
+                .put("context", webRemixContext())
+            val json = postJson(
+                "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
+                payload,
+                extraHeaders = mapOf(
+                    "Origin" to "https://music.youtube.com",
+                    "Referer" to "https://music.youtube.com/"
+                )
+            )
+            val results = linkedMapOf<String, Track>()
+            visit(json) { obj ->
+                if (results.size >= limit) return@visit
+                val p = obj.optJSONObject("playlistPanelVideoRenderer") ?: return@visit
+                val vid = p.optString("videoId")
+                if (vid.length != 11 || vid == seedVideoId || results.containsKey(vid)) return@visit
+                val title = runsText(p.optJSONObject("title")).trim()
+                if (title.isBlank() || !TrackClassifier.isOriginalCandidate(title)) return@visit
+                val byline = runsText(p.optJSONObject("longBylineText"))
+                    .ifBlank { runsText(p.optJSONObject("shortBylineText")) }
+                val parts = byline.split("•").map { it.trim() }.filter { it.isNotBlank() }
+                val artist = parts.firstOrNull().orEmpty().ifBlank { "YouTube Music" }
+                val album = parts.getOrNull(1).orEmpty().ifBlank { "Radio Hợp Gu" }
+                val durText = runsText(p.optJSONObject("lengthText"))
+                val durSec = parseDurationSec(durText)
+                if (durSec in 1..44) return@visit
+                val thumbs = p.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                val rawThumb = if (thumbs != null && thumbs.length() > 0) {
+                    thumbs.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
+                } else ""
+                val cover = if (rawThumb.isBlank()) {
+                    "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+                } else {
+                    rawThumb.replace(Regex("=w\\d+-h\\d+"), "=w512-h512")
+                }
+                results[vid] = Track(
+                    videoId = vid,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    durationSec = durSec,
+                    coverUrl = cover,
+                    isCachedOffline = false,
+                    mediaUri = ""
+                )
+            }
+            results.values.toList()
+        }.getOrDefault(emptyList())
+    }
+
+    /**
      * Resolves a verified full-track audio URL using VISIONOS 0.1 + fresh visitorData
      * (returns HTTP 200/206 for the entire file from byte 0 to EOF with zero 403 block),
      * falling back to ANDROID / IOS if needed.

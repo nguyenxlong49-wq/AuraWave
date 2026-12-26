@@ -730,8 +730,16 @@ async fn api_taste_event(
     Json(json!({ "ok": true }))
 }
 
-async fn api_recommendations(State(state): State<SharedState>) -> impl IntoResponse {
-    let recs = recommend::build_recommendations(&state).await;
+#[derive(Deserialize)]
+struct RecommendQuery {
+    hour: Option<u32>,
+}
+
+async fn api_recommendations(
+    State(state): State<SharedState>,
+    Query(q): Query<RecommendQuery>,
+) -> impl IntoResponse {
+    let recs = recommend::build_recommendations(&state, q.hour).await;
     Json(recs)
 }
 

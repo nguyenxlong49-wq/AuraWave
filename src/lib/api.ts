@@ -178,7 +178,7 @@ export function consumeAndScrubLegacyLocalStorage<T>(key: string): T | null {
 }
 
 export function sendTasteEvent(payload: {
-  eventType: 'play' | 'like' | 'unlike' | 'search' | 'sync';
+  eventType: 'play' | 'like' | 'unlike' | 'skip' | 'search' | 'sync';
   track?: Track;
   favorites?: Track[];
   recentTracks?: Track[];

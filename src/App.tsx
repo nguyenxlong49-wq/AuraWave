@@ -206,6 +206,7 @@ export const App: React.FC = () => {
       topArtists: [],
       seedTitles: [],
       tracks: [],
+      smartPlaylists: [],
     });
   const [recsLoading, setRecsLoading] = useState(false);
 
@@ -249,11 +250,17 @@ export const App: React.FC = () => {
   const refreshRecommendations = useCallback(async () => {
     setRecsLoading(true);
     try {
-      const res = await apiFetch('/api/recommendations');
+      const hour = new Date().getHours();
+      const res = await apiFetch(`/api/recommendations?hour=${hour}`);
       if (!res.ok) return;
       const data = (await res.json()) as RecommendationsResponse;
       if (data && Array.isArray(data.tracks)) {
-        setRecommendations(data);
+        setRecommendations({
+          ...data,
+          smartPlaylists: Array.isArray(data.smartPlaylists)
+            ? data.smartPlaylists
+            : [],
+        });
       }
     } catch {
       // ignore
@@ -768,6 +775,21 @@ export const App: React.FC = () => {
 
   const activeCollection = useMemo(() => {
     if (activeView.kind !== 'collection') return null;
+    if (activeView.id.startsWith('smart:')) {
+      const smartId = activeView.id.slice('smart:'.length);
+      const sp = recommendations.smartPlaylists?.find((p) => p.id === smartId);
+      if (sp) {
+        const meta: CollectionMeta = {
+          id: activeView.id,
+          title: sp.title,
+          kindLabel: `Danh sách thông minh · ${sp.badge}`,
+          description: sp.subtitle,
+          gradient: sp.gradient,
+          icon: 'wave',
+        };
+        return { meta, tracks: sp.tracks };
+      }
+    }
     const meta =
       COLLECTIONS.find((c) => c.id === activeView.id) || COLLECTIONS[0];
     let tracks: Track[] = [];
@@ -780,6 +802,7 @@ export const App: React.FC = () => {
   }, [
     activeView,
     recommendations.tracks,
+    recommendations.smartPlaylists,
     favorites,
     cachedTracks,
     recentTracks,
@@ -925,6 +948,131 @@ export const App: React.FC = () => {
                       })}
                     </div>
                   )}
+
+                  {/* Smart Playlists Shelf ("Danh sách nhạc thông minh") */}
+                  {recommendations.smartPlaylists &&
+                    recommendations.smartPlaylists.length > 0 && (
+                      <section className={styles.shelf}>
+                        <div className={styles.shelfHeader}>
+                          <div>
+                            <h2 className={styles.shelfTitle}>
+                              <Sparkles
+                                size={18}
+                                style={{
+                                  color: 'var(--color-accent-primary)',
+                                  marginRight: 8,
+                                  verticalAlign: '-3px',
+                                }}
+                              />
+                              Danh sách nhạc thông minh
+                            </h2>
+                            <span className={styles.shelfSub}>
+                              Tự động tạo theo gu nghe, nghệ sĩ yêu thích và khung giờ hiện tại
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className={styles.tasteRefreshBtn}
+                            onClick={refreshRecommendations}
+                            disabled={recsLoading}
+                          >
+                            <RefreshCw
+                              size={13}
+                              className={recsLoading ? 'aw-spin' : ''}
+                            />
+                            Tạo lại mix
+                          </button>
+                        </div>
+
+                        <div className={styles.smartGrid}>
+                          {recommendations.smartPlaylists.map((sp) => {
+                            const colId = `smart:${sp.id}`;
+                            const isThisPlaying =
+                              playingCollectionId === colId && isPlaying;
+                            const covers = sp.tracks
+                              .map((t) => t.coverUrl)
+                              .filter(Boolean)
+                              .slice(0, 4);
+                            return (
+                              <div
+                                key={sp.id}
+                                role="button"
+                                tabIndex={0}
+                                className={styles.smartCard}
+                                style={{
+                                  background: `linear-gradient(145deg, rgba(${hexToRgbTuple(
+                                    sp.gradient[0]
+                                  )}, 0.28) 0%, rgba(${hexToRgbTuple(
+                                    sp.gradient[1]
+                                  )}, 0.16) 55%, rgba(255,255,255,0.03) 100%)`,
+                                }}
+                                onClick={() =>
+                                  navigateTo({ kind: 'collection', id: colId })
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    navigateTo({ kind: 'collection', id: colId });
+                                  }
+                                }}
+                              >
+                                <div className={styles.smartCardTop}>
+                                  <div className={styles.smartMosaic}>
+                                    {covers.length >= 4 ? (
+                                      covers.map((url, idx) => (
+                                        <img
+                                          key={idx}
+                                          src={url}
+                                          alt=""
+                                          className={styles.smartMosaicImg}
+                                        />
+                                      ))
+                                    ) : covers[0] ? (
+                                      <img
+                                        src={covers[0]}
+                                        alt={sp.title}
+                                        className={styles.smartMosaicSingle}
+                                      />
+                                    ) : null}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className={`${styles.smartPlayBtn} ${
+                                      isThisPlaying ? styles.smartPlayBtnVisible : ''
+                                    }`}
+                                    title={`Phát ${sp.title}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (!sp.tracks.length) return;
+                                      if (isThisPlaying) {
+                                        handleTogglePlay();
+                                      } else {
+                                        playTrack(sp.tracks[0], sp.tracks, colId);
+                                      }
+                                    }}
+                                  >
+                                    {isThisPlaying ? (
+                                      <Pause size={18} fill="currentColor" />
+                                    ) : (
+                                      <Play
+                                        size={18}
+                                        fill="currentColor"
+                                        style={{ marginLeft: 2 }}
+                                      />
+                                    )}
+                                  </button>
+                                </div>
+
+                                <span className={styles.smartBadge}>
+                                  {sp.badge} · {sp.tracks.length} bài
+                                </span>
+                                <div className={styles.smartTitle}>{sp.title}</div>
+                                <div className={styles.smartSub}>{sp.subtitle}</div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
 
                   {/* Personalized "Dành riêng cho bạn • Hợp Gu" Spotlight */}
                   {recommendations.tracks.length > 0 && (

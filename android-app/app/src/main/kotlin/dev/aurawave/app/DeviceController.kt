@@ -39,6 +39,10 @@ class DeviceController(private val context: Context) : AuraWaveController {
     val lyrics = mutableLyrics.asStateFlow()
     private val mutableChart = MutableStateFlow<List<Track>>(emptyList())
     val chart = mutableChart.asStateFlow()
+    private val mutableSmartPlaylists = MutableStateFlow<List<SmartPlaylist>>(emptyList())
+    val smartPlaylists = mutableSmartPlaylists.asStateFlow()
+    private val mutableSmartRefreshing = MutableStateFlow(false)
+    val smartRefreshing = mutableSmartRefreshing.asStateFlow()
     private val mutableDownloading = MutableStateFlow<Set<String>>(emptySet())
     val downloading = mutableDownloading.asStateFlow()
 
@@ -130,6 +134,33 @@ class DeviceController(private val context: Context) : AuraWaveController {
                 merged
             }
             mutableChart.value = chartTracks
+            refreshSmartPlaylists()
+        }
+    }
+
+    fun refreshSmartPlaylists() {
+        if (mutableSmartRefreshing.value) return
+        scope.launch {
+            mutableSmartRefreshing.value = true
+            try {
+                val generated = withContext(Dispatchers.IO) {
+                    SmartPlaylistEngine.generate(mutableLibrary.value, mutableChart.value)
+                }
+                val enriched = generated.map { sp ->
+                    val mergedTracks = sp.tracks.map { t ->
+                        val localFile = findOfflineFile(t.videoId)
+                        val merged = if (localFile != null) {
+                            t.copy(isCachedOffline = true, mediaUri = Uri.fromFile(localFile).toString())
+                        } else t
+                        tracks[merged.videoId] = merged
+                        merged
+                    }
+                    sp.copy(tracks = mergedTracks)
+                }
+                mutableSmartPlaylists.value = enriched
+            } finally {
+                mutableSmartRefreshing.value = false
+            }
         }
     }
 
@@ -219,6 +250,9 @@ class DeviceController(private val context: Context) : AuraWaveController {
         )
         mutableLibrary.value = updated
         mutableChart.value = mutableChart.value.map { it.copy(isCachedOffline = it.videoId in offlineIds) }
+        mutableSmartPlaylists.value = mutableSmartPlaylists.value.map { sp ->
+            sp.copy(tracks = sp.tracks.map { it.copy(isCachedOffline = it.videoId in offlineIds) })
+        }
         persistVault(updated)
     }
 

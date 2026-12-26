@@ -1,12 +1,13 @@
 use crate::lyrics::fold_vietnamese;
 use crate::models::{
-    RecommendationsResponse, SharedState, TasteEventPayload, TasteProfile, TrackMeta,
+    RecommendationsResponse, SharedState, SmartPlaylist, TasteEventPayload, TasteProfile, TrackMeta,
 };
 use crate::vault::{secure_wipe_file, EncryptedMongoVault};
 use crate::ytmusic;
 use futures_util::future::join_all;
 use std::collections::HashSet;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn load_or_migrate_taste_profile(
     vault: &EncryptedMongoVault,
@@ -90,18 +91,24 @@ pub async fn record_taste_event(state: &SharedState, payload: TasteEventPayload)
                 taste.seed_tracks.retain(|s| s.video_id != t.video_id);
             }
         }
+        "skip" => {
+            if let Some(t) = payload.track {
+                add_artist_weight(&mut taste, &t.artist, -0.6);
+            }
+        }
         "search" => {
             if let Some(q) = payload.query {
                 let clean = q.trim().to_string();
                 if clean.len() >= 2 {
-                    taste.recent_queries.retain(|x| !x.eq_ignore_ascii_case(&clean));
+                    taste
+                        .recent_queries
+                        .retain(|x| !x.eq_ignore_ascii_case(&clean));
                     taste.recent_queries.insert(0, clean);
                     taste.recent_queries.truncate(12);
                 }
             }
         }
         "sync" => {
-            // Sync initial favorites + recent tracks from frontend localStorage
             if let Some(favs) = payload.favorites {
                 for t in favs.into_iter().take(12).rev() {
                     add_artist_weight(&mut taste, &t.artist, 2.5);
@@ -126,9 +133,89 @@ pub async fn record_taste_event(state: &SharedState, payload: TasteEventPayload)
     save_taste_profile(&state.vault, &taste);
 }
 
-/// Generates Personalized "Hợp Gu Của Bạn" Recommendations via YouTube Music Collaborative Radio + Top-Artist Affinity
-pub async fn build_recommendations(state: &SharedState) -> RecommendationsResponse {
-    // Also incorporate offline cached tracks into taste if profile is fresh!
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimeMoodSpec {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub subtitle: &'static str,
+    pub query: &'static str,
+    pub gradient: [&'static str; 2],
+}
+
+pub fn mood_for_hour(hour: u32) -> TimeMoodSpec {
+    match hour % 24 {
+        5..=11 => TimeMoodSpec {
+            id: "time-morning",
+            title: "Năng lượng buổi sáng",
+            subtitle: "Khởi đầu ngày mới hứng khởi & giai điệu tươi sáng",
+            query: "nhạc trẻ V-Pop vui tươi acoustic buổi sáng",
+            gradient: ["#F59E0B", "#EC4899"],
+        },
+        12..=17 => TimeMoodSpec {
+            id: "time-focus",
+            title: "Tập trung & Làm việc",
+            subtitle: "Nhịp điệu nhẹ nhàng giúp học tập và làm việc hiệu quả",
+            query: "lofi chill indie Việt tập trung làm việc",
+            gradient: ["#0EA5E9", "#10B981"],
+        },
+        18..=21 => TimeMoodSpec {
+            id: "time-evening",
+            title: "Thư giãn buổi tối",
+            subtitle: "Ballad, R&B và giai điệu sâu lắng sau một ngày dài",
+            query: "nhạc V-Pop ballad R&B thư giãn buổi tối",
+            gradient: ["#8B5CF6", "#EC4899"],
+        },
+        _ => TimeMoodSpec {
+            id: "time-night",
+            title: "Đêm khuya tự sự",
+            subtitle: "Indie & Acoustic êm dịu cho những phút tĩnh lặng",
+            query: "nhạc Indie Việt acoustic đêm khuya chill",
+            gradient: ["#312E81", "#0F766E"],
+        },
+    }
+}
+
+fn resolve_local_hour(client_hour: Option<u32>) -> u32 {
+    if let Some(h) = client_hour {
+        return h % 24;
+    }
+    // Fallback to UTC+7 (Asia/Ho_Chi_Minh)
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    (((secs / 3600) + 7) % 24) as u32
+}
+
+fn dedupe_tracks(
+    primary: Vec<TrackMeta>,
+    exclude_ids: &HashSet<String>,
+    limit: usize,
+) -> Vec<TrackMeta> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for t in primary {
+        if exclude_ids.contains(&t.video_id) || !seen.insert(t.video_id.clone()) {
+            continue;
+        }
+        out.push(t);
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out
+}
+
+/// Generates Personalized "Hợp Gu Của Bạn" tracks + 4 Smart Playlists
+/// (Daily Mix, Time-of-Day Mood Mix, Top Artist Spotlight, Fresh Unplayed Discovery)
+pub async fn build_recommendations(
+    state: &SharedState,
+    client_hour: Option<u32>,
+) -> RecommendationsResponse {
+    let hour = resolve_local_hour(client_hour);
+    let mood = mood_for_hour(hour);
+
+    // Incorporate offline cached tracks into taste if profile is fresh
     let cached_entries = crate::stream::read_cache_index(state);
     {
         let mut taste = state.taste.write().await;
@@ -154,7 +241,7 @@ pub async fn build_recommendations(state: &SharedState) -> RecommendationsRespon
         }
     }
 
-    let (top_artists, seeds, played_set) = {
+    let (top_artists, seeds, played_set, recent_queries) = {
         let taste = state.taste.read().await;
         let mut ranked: Vec<(&String, &f64)> = taste.artist_scores.iter().collect();
         ranked.sort_by(|a, b| b.1.partial_cmp(a.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -166,7 +253,7 @@ pub async fn build_recommendations(state: &SharedState) -> RecommendationsRespon
             .filter_map(|(k, _)| taste.artist_display.get(k).cloned())
             .collect();
 
-        // Pick up to 3 diverse seed tracks (preferring distinct artists!)
+        // Pick up to 3 diverse seed tracks (preferring distinct artists)
         let mut chosen_seeds: Vec<TrackMeta> = Vec::new();
         let mut used_artists = HashSet::new();
         for s in &taste.seed_tracks {
@@ -189,30 +276,100 @@ pub async fn build_recommendations(state: &SharedState) -> RecommendationsRespon
         }
 
         let played: HashSet<String> = taste.played_ids.iter().cloned().collect();
-        (top_artists, chosen_seeds, played)
+        let queries = taste.recent_queries.clone();
+        (top_artists, chosen_seeds, played, queries)
     };
 
-    // If completely brand-new user with zero history, seed with top V-Pop & Global hits
+    // Cold-start user: still generate 4 rich smart playlists (Daily Mix, Time Mood, V-Pop Hits, Indie Discovery)
     if seeds.is_empty() && top_artists.is_empty() {
-        let fallback = ytmusic::search_songs(state, "V-Pop Indie hits tuyển chọn").await;
-        let tagged: Vec<TrackMeta> = fallback
-            .into_iter()
-            .take(14)
-            .map(|mut t| {
-                t.reason = Some("Khám phá gu âm nhạc mới".into());
-                t
-            })
-            .collect();
+        let (daily_raw, mood_raw, vpop_raw, indie_raw) = tokio::join!(
+            ytmusic::search_songs(state, "V-Pop Indie hits tuyển chọn"),
+            ytmusic::search_songs(state, mood.query),
+            ytmusic::search_songs(state, "nhạc trẻ V-Pop thịnh hành mới nhất"),
+            ytmusic::search_songs(state, "nhạc Indie Acoustic Việt hay nhất"),
+        );
+
+        let tag = |list: Vec<TrackMeta>, reason: &str, cap: usize| -> Vec<TrackMeta> {
+            list.into_iter()
+                .take(cap)
+                .map(|mut t| {
+                    t.reason = Some(reason.to_string());
+                    t
+                })
+                .collect()
+        };
+
+        let daily_tracks = tag(daily_raw, "Daily Mix khởi đầu", 14);
+        let mood_tracks = tag(mood_raw, mood.title, 12);
+        let vpop_tracks = tag(vpop_raw, "Thịnh hành V-Pop", 12);
+        let indie_tracks = tag(indie_raw, "Khám phá Indie Việt", 12);
+
+        let mut smart_playlists = Vec::new();
+        if !daily_tracks.is_empty() {
+            smart_playlists.push(SmartPlaylist {
+                id: "daily-mix".into(),
+                title: "Daily Mix Hợp Gu".into(),
+                subtitle: "Tuyển chọn thông minh để bạn bắt đầu nghe ngay".into(),
+                badge: "Dành cho bạn".into(),
+                gradient: ["#1DB954".into(), "#0F4C81".into()],
+                tracks: daily_tracks.clone(),
+            });
+        }
+        if !mood_tracks.is_empty() {
+            smart_playlists.push(SmartPlaylist {
+                id: mood.id.into(),
+                title: mood.title.into(),
+                subtitle: mood.subtitle.into(),
+                badge: "Theo khung giờ".into(),
+                gradient: [mood.gradient[0].into(), mood.gradient[1].into()],
+                tracks: mood_tracks,
+            });
+        }
+        if !vpop_tracks.is_empty() {
+            smart_playlists.push(SmartPlaylist {
+                id: "artist-spotlight".into(),
+                title: "V-Pop Đang Thịnh Hành".into(),
+                subtitle: "Những ca khúc Việt được yêu thích nhất hiện tại".into(),
+                badge: "Nổi bật".into(),
+                gradient: ["#E11D48".into(), "#F97316".into()],
+                tracks: vpop_tracks,
+            });
+        }
+        if !indie_tracks.is_empty() {
+            smart_playlists.push(SmartPlaylist {
+                id: "discovery-fresh".into(),
+                title: "Khám Phá Gu Mới".into(),
+                subtitle: "Indie & Acoustic tuyển chọn giúp mở rộng gu nghe".into(),
+                badge: "Khám phá mới".into(),
+                gradient: ["#6366F1".into(), "#14B8A6".into()],
+                tracks: indie_tracks,
+            });
+        }
+
         return RecommendationsResponse {
             top_artists: vec!["V-Pop".into(), "Indie Việt".into(), "Acoustic".into()],
             seed_titles: Vec::new(),
-            tracks: tagged,
+            tracks: daily_tracks,
+            smart_playlists,
         };
     }
 
     let seed_titles: Vec<String> = seeds.iter().map(|s| s.title.clone()).collect();
+    let lead_artist = top_artists.first().cloned().unwrap_or_default();
+    let mood_query = if !lead_artist.is_empty() && (hour >= 18 || hour < 5) {
+        format!("{} {}", mood.query, lead_artist)
+    } else {
+        mood.query.to_string()
+    };
+    let discovery_query = if let Some(q) = recent_queries.first() {
+        format!("{} nhạc hay tương tự", q)
+    } else if let Some(second_art) = top_artists.get(1) {
+        format!("{} nhạc chill hay nhất", second_art)
+    } else {
+        "nhạc V-Pop Indie mới phát hành hay nhất".to_string()
+    };
 
-    // Fan out concurrent YouTube Music RDAMVM Radio Mixes + Top-Artist discovery!
+    // Fan out concurrent YouTube Music RDAMVM Radio Mixes + Top-Artist + Time-Mood + Fresh Discovery!
     let radio_futures = seeds.iter().map(|seed| {
         let primary_art = seed
             .artist
@@ -229,9 +386,10 @@ pub async fn build_recommendations(state: &SharedState) -> RecommendationsRespon
     let artist_futures = top_artists.iter().take(2).map(|art| {
         let artist_name = art.clone();
         async move {
-            let res = ytmusic::search_songs(state, &format!("{} bài hát hay nhất", artist_name)).await;
+            let res =
+                ytmusic::search_songs(state, &format!("{} bài hát hay nhất", artist_name)).await;
             res.into_iter()
-                .take(6)
+                .take(10)
                 .map(|mut t| {
                     t.reason = Some(format!("Vì bạn hay nghe {}", artist_name));
                     t
@@ -240,13 +398,39 @@ pub async fn build_recommendations(state: &SharedState) -> RecommendationsRespon
         }
     });
 
-    let (radio_batches, artist_batches) =
-        tokio::join!(join_all(radio_futures), join_all(artist_futures));
+    let mood_future = async {
+        let res = ytmusic::search_songs(state, &mood_query).await;
+        res.into_iter()
+            .take(14)
+            .map(|mut t| {
+                t.reason = Some(mood.title.to_string());
+                t
+            })
+            .collect::<Vec<TrackMeta>>()
+    };
 
-    // Round-robin interleave across batches so recommendations feel diverse & fresh!
+    let discovery_future = async {
+        let res = ytmusic::search_songs(state, &discovery_query).await;
+        res.into_iter()
+            .take(14)
+            .map(|mut t| {
+                t.reason = Some("Khám phá bài mới hợp gu".to_string());
+                t
+            })
+            .collect::<Vec<TrackMeta>>()
+    };
+
+    let (radio_batches, artist_batches, mood_tracks_raw, discovery_tracks_raw) = tokio::join!(
+        join_all(radio_futures),
+        join_all(artist_futures),
+        mood_future,
+        discovery_future
+    );
+
+    // Round-robin interleave across radio + artist batches for Daily Mix
     let mut all_batches: Vec<Vec<TrackMeta>> = Vec::new();
-    all_batches.extend(radio_batches);
-    all_batches.extend(artist_batches);
+    all_batches.extend(radio_batches.clone());
+    all_batches.extend(artist_batches.clone());
 
     let seed_ids: HashSet<String> = seeds.iter().map(|s| s.video_id.clone()).collect();
     let mut seen = HashSet::new();
@@ -269,11 +453,90 @@ pub async fn build_recommendations(state: &SharedState) -> RecommendationsRespon
         }
     }
 
-    // Prioritize unplayed fresh discoveries first, topped up with familiar favorites if needed
     fresh_tracks.extend(familiar_tracks);
     fresh_tracks.truncate(18);
 
-    // Pre-warm top 2 recommended tracks in background for instant play!
+    // Build 4 distinct Smart Playlists
+    let mut smart_playlists: Vec<SmartPlaylist> = Vec::new();
+
+    // 1. Daily Mix Hợp Gu
+    let daily_tracks: Vec<TrackMeta> = fresh_tracks.iter().take(14).cloned().collect();
+    let daily_ids: HashSet<String> = daily_tracks.iter().map(|t| t.video_id.clone()).collect();
+    if !daily_tracks.is_empty() {
+        let artists_preview = if top_artists.is_empty() {
+            "Giai điệu tuyển chọn riêng cho bạn".to_string()
+        } else {
+            format!("{} và nhiều nghệ sĩ tương tự", top_artists.iter().take(3).cloned().collect::<Vec<_>>().join(", "))
+        };
+        smart_playlists.push(SmartPlaylist {
+            id: "daily-mix".into(),
+            title: "Daily Mix Hợp Gu".into(),
+            subtitle: artists_preview,
+            badge: "Hợp gu #1".into(),
+            gradient: ["#1DB954".into(), "#0F4C81".into()],
+            tracks: daily_tracks,
+        });
+    }
+
+    // 2. Time-of-Day Smart Mood Mix
+    let mood_tracks = dedupe_tracks(mood_tracks_raw, &HashSet::new(), 12);
+    if !mood_tracks.is_empty() {
+        smart_playlists.push(SmartPlaylist {
+            id: mood.id.into(),
+            title: mood.title.into(),
+            subtitle: mood.subtitle.into(),
+            badge: "Theo khung giờ".into(),
+            gradient: [mood.gradient[0].into(), mood.gradient[1].into()],
+            tracks: mood_tracks,
+        });
+    }
+
+    // 3. Top Artist Spotlight ("Tương tự <Top Artist>")
+    if !lead_artist.is_empty() {
+        let mut spotlight_pool: Vec<TrackMeta> = Vec::new();
+        if let Some(first_artist_batch) = artist_batches.first() {
+            spotlight_pool.extend(first_artist_batch.clone());
+        }
+        if let Some(first_radio) = radio_batches.first() {
+            spotlight_pool.extend(first_radio.clone());
+        }
+        let spotlight_tracks = dedupe_tracks(spotlight_pool, &HashSet::new(), 12);
+        if !spotlight_tracks.is_empty() {
+            smart_playlists.push(SmartPlaylist {
+                id: "artist-spotlight".into(),
+                title: format!("Tương tự {}", lead_artist),
+                subtitle: format!("Tuyển tập những giai điệu đồng điệu với {}", lead_artist),
+                badge: "Nghệ sĩ yêu thích".into(),
+                gradient: ["#E11D48".into(), "#F97316".into()],
+                tracks: spotlight_tracks,
+            });
+        }
+    }
+
+    // 4. Fresh Unplayed Discovery ("Khám phá bài mới")
+    let mut discovery_pool: Vec<TrackMeta> = discovery_tracks_raw;
+    for batch in &radio_batches {
+        discovery_pool.extend(batch.iter().cloned());
+    }
+    let mut exclude_for_discovery = played_set.clone();
+    exclude_for_discovery.extend(seed_ids.iter().cloned());
+    let mut discovery_tracks = dedupe_tracks(discovery_pool.clone(), &exclude_for_discovery, 12);
+    if discovery_tracks.len() < 6 {
+        // Top up from non-daily tracks if user has heard most of the pool
+        discovery_tracks = dedupe_tracks(discovery_pool, &daily_ids, 12);
+    }
+    if !discovery_tracks.is_empty() {
+        smart_playlists.push(SmartPlaylist {
+            id: "discovery-fresh".into(),
+            title: "Khám Phá Bài Mới".into(),
+            subtitle: "Những ca khúc bạn chưa từng nghe nhưng rất hợp gu".into(),
+            badge: "Chưa từng nghe".into(),
+            gradient: ["#6366F1".into(), "#14B8A6".into()],
+            tracks: discovery_tracks,
+        });
+    }
+
+    // Pre-warm top 2 recommended tracks in background for instant play
     for t in fresh_tracks.iter().take(2) {
         let st = state.clone();
         let vid = t.video_id.clone();
@@ -288,5 +551,63 @@ pub async fn build_recommendations(state: &SharedState) -> RecommendationsRespon
         top_artists,
         seed_titles,
         tracks: fresh_tracks,
+        smart_playlists,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_track(id: &str, artist: &str) -> TrackMeta {
+        TrackMeta {
+            id: id.into(),
+            video_id: id.into(),
+            title: format!("Song {}", id),
+            artist: artist.into(),
+            album: "Single".into(),
+            duration_sec: 210,
+            duration_text: "3:30".into(),
+            cover_url: String::new(),
+            cached: None,
+            source: None,
+            reason: None,
+        }
+    }
+
+    #[test]
+    fn mood_for_hour_covers_all_four_time_buckets() {
+        assert_eq!(mood_for_hour(7).id, "time-morning");
+        assert_eq!(mood_for_hour(14).id, "time-focus");
+        assert_eq!(mood_for_hour(20).id, "time-evening");
+        assert_eq!(mood_for_hour(23).id, "time-night");
+        assert_eq!(mood_for_hour(2).id, "time-night");
+    }
+
+    #[test]
+    fn artist_weight_rewards_likes_and_decays_skips_without_going_negative() {
+        let mut p = TasteProfile::default();
+        add_artist_weight(&mut p, "Đen Vâu, Min", 3.8);
+        assert!(p.artist_scores.get("den vau").copied().unwrap_or(0.0) > 3.5);
+        add_artist_weight(&mut p, "Đen Vâu", -0.6);
+        assert!((p.artist_scores.get("den vau").copied().unwrap_or(0.0) - 3.2).abs() < 0.01);
+        add_artist_weight(&mut p, "Đen Vâu", -10.0);
+        assert_eq!(p.artist_scores.get("den vau").copied().unwrap_or(-1.0), 0.0);
+    }
+
+    #[test]
+    fn dedupe_tracks_excludes_played_and_duplicates() {
+        let input = vec![
+            sample_track("a", "A"),
+            sample_track("b", "B"),
+            sample_track("b", "B"),
+            sample_track("c", "C"),
+        ];
+        let mut excl = HashSet::new();
+        excl.insert("a".to_string());
+        let out = dedupe_tracks(input, &excl, 10);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].video_id, "b");
+        assert_eq!(out[1].video_id, "c");
     }
 }

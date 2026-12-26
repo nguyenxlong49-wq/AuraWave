@@ -10,6 +10,14 @@ data class Track(
 )
 data class LyricLine(val timeSec: Double, val text: String)
 data class TasteSection(val title: String, val tracks: List<Track>)
+data class SmartPlaylist(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val badge: String,
+    val accentHex: Long,
+    val tracks: List<Track>
+)
 data class VaultSummary(val favorites: List<Track> = emptyList(), val offline: List<Track> = emptyList(), val recent: List<Track> = emptyList())
 data class SearchSuggestionState(val query: String = "", val tracks: List<Track> = emptyList(), val keywords: List<String> = emptyList())
 data class PlaybackState(val track: Track? = null, val playing: Boolean = false, val positionSec: Double = 0.0, val durationSec: Double = 0.0)

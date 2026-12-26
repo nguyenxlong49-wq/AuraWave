@@ -18,12 +18,14 @@ fun AuraWaveHost(
     val playback by controller.playback.collectAsState()
     val lyrics by controller.lyrics.collectAsState()
     val chart by controller.chart.collectAsState()
+    val smartPlaylists by controller.smartPlaylists.collectAsState()
+    val smartRefreshing by controller.smartRefreshing.collectAsState()
     val downloadingIds by controller.downloading.collectAsState()
     val updateState = updater?.update?.collectAsState()?.value
     var searchText by remember { mutableStateOf("") }
     val results by remember(searchText, library) { controller.instantSearch(searchText) }
         .collectAsState(initial = dev.aurawave.core.SearchSuggestionState(searchText))
-    val all = (library.offline + library.favorites + library.recent + results.tracks + chart).distinctBy { it.videoId }
+    val all = (library.offline + library.favorites + library.recent + results.tracks + chart + smartPlaylists.flatMap { it.tracks }).distinctBy { it.videoId }
     fun resolve(track: UiTrack) = all.firstOrNull { it.videoId == track.videoId }
 
     val actions = remember(controller, updater, all) {
@@ -45,6 +47,7 @@ fun AuraWaveHost(
             override fun checkUpdate() { updater?.checkForUpdate(showUpToDateToast = true) }
             override fun installUpdate() { updater?.downloadAndInstall() }
             override fun dismissUpdate() { updater?.dismiss() }
+            override fun refreshSmartPlaylists() { controller.refreshSmartPlaylists() }
         }
     }
 
@@ -62,6 +65,17 @@ fun AuraWaveHost(
             lyrics = lyrics.map { dev.aurawave.ui.LyricLine(it.timeSec, it.text) },
             trendingVn = chart.map { it.toUi() },
             taste = tastePool,
+            smartPlaylists = smartPlaylists.map { sp ->
+                SmartPlaylistUi(
+                    id = sp.id,
+                    title = sp.title,
+                    subtitle = sp.subtitle,
+                    badge = sp.badge,
+                    accentHex = sp.accentHex,
+                    tracks = sp.tracks.map { it.toUi() }
+                )
+            },
+            smartRefreshing = smartRefreshing,
             home = listOf(TasteSection("Lưu sẵn trên thiết bị", library.offline.map { it.toUi() })),
             search = SearchSuggestionState(searchText, results.tracks.map { it.toUi() }, results.keywords),
             vault = VaultSummary(

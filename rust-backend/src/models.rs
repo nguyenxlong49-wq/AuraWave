@@ -102,12 +102,24 @@ pub struct TasteEventPayload {
     pub query: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SmartPlaylist {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub badge: String,
+    pub gradient: [String; 2],
+    pub tracks: Vec<TrackMeta>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecommendationsResponse {
     pub top_artists: Vec<String>,
     pub seed_titles: Vec<String>,
     pub tracks: Vec<TrackMeta>,
+    pub smart_playlists: Vec<SmartPlaylist>,
 }
 
 pub struct SuggestEntry {

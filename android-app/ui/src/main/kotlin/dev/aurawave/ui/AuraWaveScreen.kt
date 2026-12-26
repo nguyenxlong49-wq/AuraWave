@@ -68,6 +68,14 @@ data class Track(
 )
 data class LyricLine(val timeSec: Double, val text: String)
 data class TasteSection(val title: String, val tracks: List<Track>)
+data class SmartPlaylistUi(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val badge: String,
+    val accentHex: Long,
+    val tracks: List<Track>
+)
 data class VaultSummary(val favorites: List<Track>, val offline: List<Track>, val recent: List<Track>)
 data class SearchSuggestionState(val query: String = "", val tracks: List<Track> = emptyList(), val keywords: List<String> = emptyList())
 data class UpdatePromptState(
@@ -87,8 +95,10 @@ data class ScreenState(
     val vault: VaultSummary = VaultSummary(emptyList(), emptyList(), emptyList()),
     val trendingVn: List<Track> = emptyList(),
     val taste: List<Track> = emptyList(),
+    val smartPlaylists: List<SmartPlaylistUi> = emptyList(),
+    val smartRefreshing: Boolean = false,
     val downloadingIds: Set<String> = emptySet(),
-    val appVersion: String = "3.2",
+    val appVersion: String = "3.3",
     val updatePrompt: UpdatePromptState? = null
 )
 
@@ -107,9 +117,10 @@ interface ScreenActions {
     fun checkUpdate() {}
     fun installUpdate() {}
     fun dismissUpdate() {}
+    fun refreshSmartPlaylists() {}
 }
 
-private enum class Page { HOME, PLAYER, LYRICS, SEARCH, LIBRARY }
+private enum class Page { HOME, PLAYER, LYRICS, SEARCH, LIBRARY, SMART_PLAYLIST }
 
 private fun formatDuration(sec: Double): String {
     val total = sec.toInt().coerceAtLeast(0)
@@ -124,12 +135,14 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
     var lastTab by remember { mutableStateOf(Page.HOME) }
     var homeFilter by remember { mutableStateOf(0) }
     var libraryTab by remember { mutableStateOf(0) }
+    var selectedSmartId by remember { mutableStateOf<String?>(null) }
 
     // Native Android 3-button Back & edge Swipe-Back gesture handler
     BackHandler(enabled = page != Page.HOME) {
         when (page) {
             Page.LYRICS -> page = Page.PLAYER
             Page.PLAYER -> page = lastTab
+            Page.SMART_PLAYLIST -> { lastTab = Page.HOME; page = Page.HOME }
             Page.SEARCH -> {
                 if (state.search.query.isNotBlank()) actions.search("")
                 else { lastTab = Page.HOME; page = Page.HOME }
@@ -145,6 +158,7 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
         Page.LYRICS -> Color(0xFFE11D48)
         Page.SEARCH -> Color(0xFF38BDF8)
         Page.LIBRARY -> Color(0xFF6366F1)
+        Page.SMART_PLAYLIST -> Color(0xFF10B981)
     }
     val targetOrb2 = when (page) {
         Page.HOME -> Color(0xFF38BDF8)
@@ -152,6 +166,7 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
         Page.LYRICS -> Color(0xFFF59E0B)
         Page.SEARCH -> Color(0xFF8B5CF6)
         Page.LIBRARY -> Color(0xFF14B8A6)
+        Page.SMART_PLAYLIST -> Color(0xFF6366F1)
     }
     val targetOrb3 = when (page) {
         Page.HOME -> Color(0xFF5EEAD4)
@@ -159,6 +174,7 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
         Page.LYRICS -> Color(0xFF7C3AED)
         Page.SEARCH -> Color(0xFF5EEAD4)
         Page.LIBRARY -> Color(0xFFE11D48)
+        Page.SMART_PLAYLIST -> Color(0xFFFB5870)
     }
 
     val orb1 by animateColorAsState(targetOrb1, tween(560, easing = FastOutSlowInEasing), label = "orb1")
@@ -201,8 +217,24 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
                                 selectedFilter = homeFilter,
                                 onSelectFilter = { homeFilter = it },
                                 onOpenSearch = { lastTab = Page.SEARCH; page = Page.SEARCH },
-                                onOpenPlayer = { lastTab = Page.HOME; page = Page.PLAYER }
+                                onOpenPlayer = { lastTab = Page.HOME; page = Page.PLAYER },
+                                onOpenSmartPlaylist = { id ->
+                                    selectedSmartId = id
+                                    lastTab = Page.SMART_PLAYLIST
+                                    page = Page.SMART_PLAYLIST
+                                }
                             )
+                            Page.SMART_PLAYLIST -> {
+                                val sp = state.smartPlaylists.firstOrNull { it.id == selectedSmartId }
+                                    ?: state.smartPlaylists.firstOrNull()
+                                SmartPlaylistDetailView(
+                                    playlist = sp,
+                                    state = state,
+                                    actions = actions,
+                                    onBack = { lastTab = Page.HOME; page = Page.HOME },
+                                    onOpenPlayer = { lastTab = Page.SMART_PLAYLIST; page = Page.PLAYER }
+                                )
+                            }
                             Page.PLAYER -> NowPlayingView(
                                 state = state,
                                 actions = actions,
@@ -253,7 +285,7 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
                             )
                         }
                         FloatingTabDock(
-                            selected = page.name,
+                            selected = if (page == Page.SMART_PLAYLIST) Page.HOME.name else page.name,
                             onSelect = {
                                 val next = Page.valueOf(it)
                                 if (next == Page.PLAYER) {
@@ -326,7 +358,8 @@ private fun HomeView(
     selectedFilter: Int,
     onSelectFilter: (Int) -> Unit,
     onOpenSearch: () -> Unit,
-    onOpenPlayer: () -> Unit
+    onOpenPlayer: () -> Unit,
+    onOpenSmartPlaylist: (String) -> Unit
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -409,6 +442,65 @@ private fun HomeView(
             }
         }
 
+        // Smart Playlists Horizontal Carousel ("Danh sách nhạc thông minh")
+        item {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Danh sách thông minh", color = T.Pearl, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("Tự động tạo theo gu nghe & khung giờ", color = T.Slate, fontSize = 11.5.sp)
+                }
+                GlassSurface(
+                    Modifier.liquidClickable(onClick = actions::refreshSmartPlaylists),
+                    active = state.smartRefreshing,
+                    cornerRadius = 999.dp
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, "Tạo lại mix", Modifier.size(14.dp), tint = T.Mint)
+                        Text(
+                            if (state.smartRefreshing) "Đang tạo..." else "Tạo lại",
+                            color = T.Pearl,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.smartPlaylists.isNotEmpty()) {
+            item {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    state.smartPlaylists.forEach { sp ->
+                        SmartPlaylistCard(
+                            playlist = sp,
+                            onOpen = { onOpenSmartPlaylist(sp.id) },
+                            onPlay = {
+                                sp.tracks.firstOrNull()?.let { first ->
+                                    actions.playTrack(first, sp.tracks)
+                                    onOpenPlayer()
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        } else if (state.smartRefreshing) {
+            item {
+                Text("Đang phân tích gu nghe & tạo danh sách thông minh...", color = T.Slate, fontSize = 12.5.sp)
+            }
+        }
+
         // 2-Column Editorial Album Cards
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -461,6 +553,231 @@ private fun HomeView(
                     onLike = { actions.toggleFavorite(track) }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun SmartPlaylistCard(
+    playlist: SmartPlaylistUi,
+    onOpen: () -> Unit,
+    onPlay: () -> Unit
+) {
+    val accent = Color(playlist.accentHex)
+    val leadCover = playlist.tracks.firstOrNull()?.coverUrl.orEmpty()
+    GlassSurface(
+        Modifier.width(196.dp).liquidClickable(onClick = onOpen),
+        tint = accent,
+        cornerRadius = 22.dp
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(Modifier.fillMaxWidth()) {
+                Artwork(leadCover, Modifier.size(72.dp), corner = 16.dp)
+                GlassSurface(
+                    Modifier.align(Alignment.BottomEnd).size(36.dp).liquidClickable(onClick = onPlay),
+                    active = true,
+                    cornerRadius = 999.dp
+                ) {
+                    Icon(
+                        Icons.Rounded.PlayArrow,
+                        "Phát ${playlist.title}",
+                        Modifier.align(Alignment.Center).size(20.dp),
+                        tint = T.Pearl
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accent.copy(alpha = 0.22f))
+                    .border(0.75.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    "${playlist.badge} · ${playlist.tracks.size} bài",
+                    color = T.Pearl,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+            Text(
+                playlist.title,
+                color = T.Pearl,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                playlist.subtitle,
+                color = T.Slate,
+                fontSize = 11.5.sp,
+                maxLines = 2,
+                lineHeight = 15.sp,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SmartPlaylistDetailView(
+    playlist: SmartPlaylistUi?,
+    state: ScreenState,
+    actions: ScreenActions,
+    onBack: () -> Unit,
+    onOpenPlayer: () -> Unit
+) {
+    if (playlist == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("Đang tải danh sách thông minh...", color = T.Slate, fontSize = 13.sp)
+        }
+        return
+    }
+    val accent = Color(playlist.accentHex)
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassSurface(
+                    Modifier.size(38.dp).liquidClickable(onClick = onBack),
+                    active = true,
+                    cornerRadius = 999.dp
+                ) {
+                    Icon(Icons.Rounded.ArrowBack, "Quay lại", Modifier.align(Alignment.Center).size(18.dp), tint = T.Pearl)
+                }
+                Text(
+                    "DANH SÁCH THÔNG MINH",
+                    color = accent,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.4.sp
+                )
+                GlassSurface(
+                    Modifier.size(38.dp).liquidClickable(onClick = actions::refreshSmartPlaylists),
+                    active = state.smartRefreshing,
+                    cornerRadius = 999.dp
+                ) {
+                    Icon(Icons.Rounded.Refresh, "Tạo lại", Modifier.align(Alignment.Center).size(18.dp), tint = T.Pearl)
+                }
+            }
+        }
+
+        item {
+            GlassSurface(Modifier.fillMaxWidth(), tint = accent, cornerRadius = 24.dp) {
+                Column(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Artwork(playlist.tracks.firstOrNull()?.coverUrl.orEmpty(), Modifier.size(86.dp), corner = 18.dp)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "${playlist.badge} · ${playlist.tracks.size} bài hát",
+                                color = T.Mint,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                playlist.title,
+                                color = T.Pearl,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                playlist.subtitle,
+                                color = T.Slate,
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(T.Coral)
+                                .liquidClickable {
+                                    playlist.tracks.firstOrNull()?.let { first ->
+                                        actions.playTrack(first, playlist.tracks)
+                                        onOpenPlayer()
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp), tint = T.Pearl)
+                                Text("Phát tất cả", color = T.Pearl, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        GlassSurface(
+                            Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .liquidClickable {
+                                    val shuffled = playlist.tracks.shuffled()
+                                    shuffled.firstOrNull()?.let { first ->
+                                        actions.playTrack(first, shuffled)
+                                        onOpenPlayer()
+                                    }
+                                },
+                            active = true,
+                            cornerRadius = 999.dp
+                        ) {
+                            Row(
+                                Modifier.align(Alignment.Center),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp), tint = T.Pearl)
+                                Text("Trộn bài", color = T.Pearl, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        itemsIndexed(playlist.tracks, key = { _, t -> "sp-${playlist.id}-${t.videoId}" }) { idx, track ->
+            val rank = (idx + 1).toString().padStart(2, '0')
+            TrackRow(
+                track = track,
+                rankPrefix = rank,
+                active = track.videoId == state.current?.videoId,
+                playing = state.playing && track.videoId == state.current?.videoId,
+                liked = state.vault.favorites.any { it.videoId == track.videoId },
+                downloading = track.videoId in state.downloadingIds,
+                onPlay = {
+                    actions.playTrack(track, playlist.tracks)
+                },
+                onDownload = { actions.downloadOffline(track) },
+                onDelete = { actions.deleteOffline(track) },
+                onLike = { actions.toggleFavorite(track) }
+            )
         }
     }
 }
