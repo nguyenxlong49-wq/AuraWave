@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import android.widget.Toast
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -75,6 +76,18 @@ class DeviceController(private val context: Context) : AuraWaveController {
             if (playbackState == Player.STATE_ENDED && currentQueue.size > 1) {
                 skipNext()
             }
+            updatePlayback()
+        }
+        override fun onPlayerError(error: PlaybackException) {
+            val cur = mutablePlayback.value.track
+            if (cur != null) {
+                resolvedStreamCache.remove(cur.videoId)
+            }
+            Toast.makeText(
+                context,
+                "Lỗi phát nhạc (${error.errorCodeName}) — đang thử lại...",
+                Toast.LENGTH_SHORT
+            ).show()
             updatePlayback()
         }
     }
@@ -283,7 +296,20 @@ class DeviceController(private val context: Context) : AuraWaveController {
                 return@launch
             }
 
-            val p = player ?: return@launch
+            // Wait up to 3 seconds for MediaController to finish binding on cold launch
+            var p = player
+            if (p == null) {
+                repeat(30) {
+                    delay(100)
+                    p = player
+                    if (p != null) return@repeat
+                }
+            }
+            val activePlayer = p ?: run {
+                Toast.makeText(context, "Đang khởi động trình phát nhạc, vui lòng chạm lại", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
             val meta = MediaMetadata.Builder()
                 .setTitle(track.title)
                 .setArtist(track.artist)
@@ -296,9 +322,9 @@ class DeviceController(private val context: Context) : AuraWaveController {
                 .setUri(playableUri)
                 .setMediaMetadata(meta)
                 .build()
-            p.setMediaItem(item)
-            p.prepare()
-            p.play()
+            activePlayer.setMediaItem(item)
+            activePlayer.prepare()
+            activePlayer.play()
             updatePlayback()
         }
     }
