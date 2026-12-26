@@ -1,13 +1,16 @@
 package dev.aurawave.ui
 
 import android.animation.ValueAnimator
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -67,6 +70,12 @@ data class LyricLine(val timeSec: Double, val text: String)
 data class TasteSection(val title: String, val tracks: List<Track>)
 data class VaultSummary(val favorites: List<Track>, val offline: List<Track>, val recent: List<Track>)
 data class SearchSuggestionState(val query: String = "", val tracks: List<Track> = emptyList(), val keywords: List<String> = emptyList())
+data class UpdatePromptState(
+    val latestVersion: String,
+    val notes: String,
+    val downloading: Boolean = false,
+    val progressPct: Int = 0
+)
 data class ScreenState(
     val current: Track? = null,
     val playing: Boolean = false,
@@ -78,7 +87,9 @@ data class ScreenState(
     val vault: VaultSummary = VaultSummary(emptyList(), emptyList(), emptyList()),
     val trendingVn: List<Track> = emptyList(),
     val taste: List<Track> = emptyList(),
-    val downloadingIds: Set<String> = emptySet()
+    val downloadingIds: Set<String> = emptySet(),
+    val appVersion: String = "3.2",
+    val updatePrompt: UpdatePromptState? = null
 )
 
 interface ScreenActions {
@@ -93,6 +104,9 @@ interface ScreenActions {
     fun toggleFavorite(track: Track)
     fun importAudio() {}
     fun importLyrics() {}
+    fun checkUpdate() {}
+    fun installUpdate() {}
+    fun dismissUpdate() {}
 }
 
 private enum class Page { HOME, PLAYER, LYRICS, SEARCH, LIBRARY }
@@ -110,6 +124,20 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
     var lastTab by remember { mutableStateOf(Page.HOME) }
     var homeFilter by remember { mutableStateOf(0) }
     var libraryTab by remember { mutableStateOf(0) }
+
+    // Native Android 3-button Back & edge Swipe-Back gesture handler
+    BackHandler(enabled = page != Page.HOME) {
+        when (page) {
+            Page.LYRICS -> page = Page.PLAYER
+            Page.PLAYER -> page = lastTab
+            Page.SEARCH -> {
+                if (state.search.query.isNotBlank()) actions.search("")
+                else { lastTab = Page.HOME; page = Page.HOME }
+            }
+            Page.LIBRARY -> { lastTab = Page.HOME; page = Page.HOME }
+            Page.HOME -> Unit
+        }
+    }
 
     val targetOrb1 = when (page) {
         Page.HOME -> Color(0xFFE11D48)
@@ -142,7 +170,7 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
             // GPU-composited breathing Apple Music Dynamic Mesh Backdrop (120Hz smooth)
             DynamicLiquidMeshBackdrop(orb1, orb2, orb3, active = state.playing || page == Page.PLAYER || page == Page.LYRICS)
 
-            Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     AnimatedContent(
                         targetState = page,
@@ -213,10 +241,16 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
                             enter = fadeIn(tween(220)) + expandVertically(spring(0.82f, 420f)),
                             exit = fadeOut(tween(160)) + shrinkVertically()
                         ) {
-                            FloatingMiniPlayer(state, actions::togglePlay) {
-                                lastTab = page
-                                page = Page.PLAYER
-                            }
+                            FloatingMiniPlayer(
+                                state = state,
+                                toggle = actions::togglePlay,
+                                onSkipNext = actions::skipNext,
+                                onSkipPrev = actions::skipPrev,
+                                open = {
+                                    lastTab = page
+                                    page = Page.PLAYER
+                                }
+                            )
                         }
                         FloatingTabDock(
                             selected = page.name,
@@ -232,6 +266,13 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
                         )
                     }
                 }
+            }
+            state.updatePrompt?.let { prompt ->
+                UpdatePromptOverlay(
+                    prompt = prompt,
+                    onInstall = actions::installUpdate,
+                    onDismiss = actions::dismissUpdate
+                )
             }
             LaunchIntro()
         }
@@ -445,7 +486,16 @@ private fun NowPlayingView(
     )
 
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp),
+        Modifier.fillMaxSize()
+            .pointerInput(Unit) {
+                var totalDy = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { totalDy = 0f },
+                    onDragEnd = { if (totalDy > 110f) onClose() },
+                    onVerticalDrag = { _, dragAmount -> totalDy += dragAmount }
+                )
+            }
+            .padding(horizontal = 24.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -484,12 +534,23 @@ private fun NowPlayingView(
             Text("Chọn một bài hát để nghe trọn bài", color = T.Slate, fontSize = 14.sp)
             Spacer(Modifier.height(24.dp))
         } else {
-            // Giant Floating Apple Music Artwork with Play/Pause spring scale
+            // Giant Floating Apple Music Artwork with Play/Pause spring scale + swipe left/right to skip
             Artwork(
                 url = track.coverUrl,
                 modifier = Modifier
                     .fillMaxWidth(0.90f)
                     .aspectRatio(1f)
+                    .pointerInput(track.videoId) {
+                        var totalDx = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { totalDx = 0f },
+                            onDragEnd = {
+                                if (totalDx < -90f) actions.skipNext()
+                                else if (totalDx > 90f) actions.skipPrev()
+                            },
+                            onHorizontalDrag = { _, dx -> totalDx += dx }
+                        )
+                    }
                     .graphicsLayer {
                         scaleX = artScale
                         scaleY = artScale
@@ -605,7 +666,16 @@ private fun KaraokeView(state: ScreenState, actions: ScreenActions, onClose: () 
     }
 
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp),
+        Modifier.fillMaxSize()
+            .pointerInput(Unit) {
+                var totalDy = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { totalDy = 0f },
+                    onDragEnd = { if (totalDy > 120f) onClose() },
+                    onVerticalDrag = { _, dy -> totalDy += dy }
+                )
+            }
+            .padding(horizontal = 24.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         // Track Header + Ultra-faded Frosted "Thu nhỏ" pill (opacity 0.34, ZERO offset controls!)
@@ -822,6 +892,7 @@ private fun LibraryView(
                     GlassChip(label, selectedTab == idx) { onSelectTab(idx) }
                 }
                 GlassChip("+ Thêm file", false) { actions.importAudio() }
+                GlassChip("Cập nhật (v${state.appVersion})", false) { actions.checkUpdate() }
             }
         }
 
@@ -1009,9 +1080,38 @@ fun GlassOfflineBtn(cached: Boolean, downloading: Boolean, onDownload: () -> Uni
 }
 
 @Composable
-fun FloatingMiniPlayer(state: ScreenState, toggle: () -> Unit, open: () -> Unit) {
+fun FloatingMiniPlayer(
+    state: ScreenState,
+    toggle: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrev: () -> Unit,
+    open: () -> Unit
+) {
     val track = state.current ?: return
-    LiquidDockSurface(Modifier.fillMaxWidth().liquidClickable(pressedScale = 0.985f, onClick = open), cornerRadius = 22.dp) {
+    LiquidDockSurface(
+        Modifier.fillMaxWidth()
+            .pointerInput(track.videoId) {
+                var dxSum = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { dxSum = 0f },
+                    onDragEnd = {
+                        if (dxSum < -80f) onSkipNext()
+                        else if (dxSum > 80f) onSkipPrev()
+                    },
+                    onHorizontalDrag = { _, dx -> dxSum += dx }
+                )
+            }
+            .pointerInput(Unit) {
+                var dySum = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { dySum = 0f },
+                    onDragEnd = { if (dySum < -55f) open() },
+                    onVerticalDrag = { _, dy -> dySum += dy }
+                )
+            }
+            .liquidClickable(pressedScale = 0.985f, onClick = open),
+        cornerRadius = 22.dp
+    ) {
         Column(Modifier.fillMaxWidth()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
@@ -1085,6 +1185,51 @@ fun FloatingTabDock(selected: String, onSelect: (String) -> Unit) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Icon(icon, label, Modifier.size(19.dp), tint = iconTint)
                         Text(label, color = textTint, fontSize = 10.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdatePromptOverlay(
+    prompt: UpdatePromptState,
+    onInstall: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.56f)).clickable(enabled = !prompt.downloading, onClick = onDismiss),
+        contentAlignment = Alignment.Center
+    ) {
+        LiquidDockSurface(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp).clickable(enabled = false) {},
+            cornerRadius = 26.dp
+        ) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.SystemUpdate, null, Modifier.size(20.dp), tint = T.Mint)
+                    Text("Có bản cập nhật mới v${prompt.latestVersion}", color = T.Pearl, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                }
+                Text(prompt.notes, color = T.Slate, fontSize = 13.sp, lineHeight = 19.sp)
+                if (prompt.downloading) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LinearProgressIndicator(
+                            progress = { prompt.progressPct / 100f },
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                            color = T.Mint,
+                            trackColor = Color.White.copy(alpha = 0.14f)
+                        )
+                        Text("Đang tải bản cập nhật... ${prompt.progressPct}%", color = T.Mint, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GlassSurface(Modifier.weight(1f).liquidClickable(onClick = onDismiss), cornerRadius = 999.dp) {
+                            Text("Để sau", Modifier.align(Alignment.Center).padding(vertical = 11.dp), color = T.Slate, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                        GlassSurface(Modifier.weight(1f).liquidClickable(onClick = onInstall), active = true, tint = T.Coral, cornerRadius = 999.dp) {
+                            Text("Cập nhật ngay", Modifier.align(Alignment.Center).padding(vertical = 11.dp), color = T.Pearl, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

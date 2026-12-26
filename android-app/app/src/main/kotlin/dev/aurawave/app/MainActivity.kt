@@ -11,6 +11,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: DeviceController
+    private lateinit var updater: AppUpdater
+
     private val selectAudio = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) controller.importAudio(uri)
     }
@@ -24,11 +26,17 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+        // Remove opaque scrim behind 3-button / gesture nav bar so Liquid Glass renders edge-to-edge
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         configureAdaptiveHighRefreshRate()
         controller = DeviceController(this)
+        updater = AppUpdater(this).also { it.checkForUpdate(showUpToDateToast = false) }
         setContent {
             AuraWaveHost(
                 controller = controller,
+                updater = updater,
                 onImportAudio = { selectAudio.launch(arrayOf("audio/*")) },
                 onImportLyrics = { selectLyrics.launch(arrayOf("text/*", "application/octet-stream")) }
             )
@@ -59,6 +67,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        updater.close()
         controller.close()
         super.onDestroy()
     }

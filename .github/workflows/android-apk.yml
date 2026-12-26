@@ -9,6 +9,9 @@ on:
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
@@ -31,29 +34,55 @@ jobs:
         working-directory: android-app
         run: gradle testDebugUnitTest --stacktrace
 
-      - name: Generate Release Signing Keystore (v2/v3 Play Protect compatible, non-debuggable)
+      - name: Restore Persistent Release Signing Keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.AURAWAVE_KEYSTORE_BASE64 }}
         run: |
-          keytool -genkeypair -v \
-            -keystore /tmp/aurawave-release.p12 \
-            -storetype PKCS12 \
-            -alias aurawave \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass "AuraWaveRelease2026!" \
-            -keypass "AuraWaveRelease2026!" \
-            -dname "CN=AuraWave Music, OU=Personal, O=AuraWave, L=Ho Chi Minh, C=VN"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > /tmp/aurawave-release.p12
+            echo "Restored persistent AuraWave Release Keystore for seamless in-place updates."
+          else
+            keytool -genkeypair -v \
+              -keystore /tmp/aurawave-release.p12 \
+              -storetype PKCS12 \
+              -alias aurawave \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "AuraWaveRelease2026!" \
+              -keypass "AuraWaveRelease2026!" \
+              -dname "CN=AuraWave Music, OU=Personal, O=AuraWave, L=Ho Chi Minh, C=VN"
+          fi
 
-      - name: Build Release-Signed R8 APK (Play Protect compatible)
+      - name: Build Persistent Release-Signed R8 APK
+        id: build_apk
         working-directory: android-app
         env:
           AURAWAVE_KEYSTORE_PATH: /tmp/aurawave-release.p12
-          AURAWAVE_KEYSTORE_PASS: AuraWaveRelease2026!
-          AURAWAVE_KEY_ALIAS: aurawave
-          AURAWAVE_KEY_PASS: AuraWaveRelease2026!
+          AURAWAVE_KEYSTORE_PASS: ${{ secrets.AURAWAVE_KEYSTORE_PASS }}
+          AURAWAVE_KEY_ALIAS: ${{ secrets.AURAWAVE_KEY_ALIAS }}
+          AURAWAVE_KEY_PASS: ${{ secrets.AURAWAVE_KEY_PASS }}
         run: |
+          VERSION=$(grep 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           gradle assembleRelease --stacktrace
           mkdir -p ../release
-          cp app/build/outputs/apk/release/app-release.apk ../release/AuraWave-MinimalGlass-Android.apk
-          ls -lh ../release/AuraWave-MinimalGlass-Android.apk
+          cp app/build/outputs/apk/release/app-release.apk "../release/AuraWave-Android-v${VERSION}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "../release/AuraWave-MinimalGlass-Android.apk"
+          ls -lh ../release/
+
+      - name: Publish GitHub Release for In-App OTA Auto-Updater
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.build_apk.outputs.version }}
+        run: |
+          TAG="android-v${VERSION}"
+          APK="release/AuraWave-Android-v${VERSION}.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            gh release create "$TAG" "$APK" \
+              --title "AuraWave Android v${VERSION} (Liquid Glass)" \
+              --notes "Bản cập nhật AuraWave Android v${VERSION}: Apple Music Liquid Glass 120Hz, cử chỉ 3 nút/vuốt Back & chuyển bài, phát nhạc VISIONOS full bài, lưu/xóa Music/AuraWave và tự động cập nhật đè trực tiếp trên điện thoại."
+          fi
 
       - name: Upload AuraWave-MinimalGlass-Android.apk
         uses: actions/upload-artifact@v4

@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 @Composable
 fun AuraWaveHost(
     controller: DeviceController,
+    updater: AppUpdater? = null,
     onImportAudio: () -> Unit = {},
     onImportLyrics: () -> Unit = {}
 ) {

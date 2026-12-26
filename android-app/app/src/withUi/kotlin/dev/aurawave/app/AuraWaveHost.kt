@@ -10,6 +10,7 @@ private fun CoreTrack.toUi() = UiTrack(videoId, title, artist, album, durationSe
 @Composable
 fun AuraWaveHost(
     controller: DeviceController,
+    updater: AppUpdater? = null,
     onImportAudio: () -> Unit = {},
     onImportLyrics: () -> Unit = {}
 ) {
@@ -18,13 +19,14 @@ fun AuraWaveHost(
     val lyrics by controller.lyrics.collectAsState()
     val chart by controller.chart.collectAsState()
     val downloadingIds by controller.downloading.collectAsState()
+    val updateState = updater?.update?.collectAsState()?.value
     var searchText by remember { mutableStateOf("") }
     val results by remember(searchText, library) { controller.instantSearch(searchText) }
         .collectAsState(initial = dev.aurawave.core.SearchSuggestionState(searchText))
     val all = (library.offline + library.favorites + library.recent + results.tracks + chart).distinctBy { it.videoId }
     fun resolve(track: UiTrack) = all.firstOrNull { it.videoId == track.videoId }
 
-    val actions = remember(controller, all) {
+    val actions = remember(controller, updater, all) {
         object : ScreenActions {
             override fun playTrack(track: UiTrack, queue: List<UiTrack>) {
                 val item = resolve(track) ?: return
@@ -40,6 +42,9 @@ fun AuraWaveHost(
             override fun toggleFavorite(track: UiTrack) { resolve(track)?.let(controller::toggleFavorite) }
             override fun importAudio() = onImportAudio()
             override fun importLyrics() = onImportLyrics()
+            override fun checkUpdate() { updater?.checkForUpdate(showUpToDateToast = true) }
+            override fun installUpdate() { updater?.downloadAndInstall() }
+            override fun dismissUpdate() { updater?.dismiss() }
         }
     }
 
@@ -64,7 +69,11 @@ fun AuraWaveHost(
                 library.offline.map { it.toUi() },
                 library.recent.map { it.toUi() }
             ),
-            downloadingIds = downloadingIds
+            downloadingIds = downloadingIds,
+            appVersion = updater?.currentVersion ?: BuildConfig.VERSION_NAME,
+            updatePrompt = updateState?.let {
+                UpdatePromptState(it.latestVersion, it.notes, it.downloading, it.progressPct)
+            }
         ),
         actions
     )
