@@ -12,7 +12,7 @@
 }
 
 .card:hover {
-  background: #1f1f1f;
+  background: var(--color-bg-surface);
 }
 
 .downloadFab {
@@ -45,7 +45,7 @@
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-sm);
   overflow: hidden;
-  background: #242424;
+  background: var(--color-bg-elevated);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 
@@ -64,7 +64,7 @@
   height: 48px;
   border-radius: 50%;
   background: var(--color-accent-primary);
-  color: #000000;
+  color: var(--color-text-on-accent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -88,8 +88,8 @@
 
 .title {
   font-size: 15px;
-  font-weight: 700;
-  color: #ffffff;
+  font-weight: 600;
+  color: var(--color-text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -119,3 +119,10 @@
   text-overflow: ellipsis;
   margin-top: -4px;
 }
+
+
+.card { border: var(--border-glass); border-radius: var(--radius-lg); background: var(--color-glass-whisper); }
+.card:hover { background: var(--color-glass-elevated); }
+.coverWrap { border-radius: var(--radius-md); box-shadow: none; }
+.playFab { background: var(--surface-pearl); color: var(--color-bg-app); }
+.reasonTag { color: var(--color-accent-primary); }

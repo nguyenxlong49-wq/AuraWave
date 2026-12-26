@@ -45,7 +45,7 @@
   padding: 0 14px;
   border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+  color: var(--color-text-primary);
   font-size: 13px;
   font-weight: 500;
   transition: background-color 0.14s ease, color 0.14s ease;
@@ -56,8 +56,8 @@
 }
 
 .filterChipActive {
-  background: #ffffff;
-  color: #000000;
+  background: var(--color-text-primary);
+  color: var(--color-text-on-accent);
   font-weight: 600;
 }
 
@@ -67,7 +67,7 @@
 
 .greeting {
   font-size: 28px;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: -0.02em;
   margin-top: -8px;
 }
@@ -115,8 +115,8 @@
   flex: 1;
   min-width: 0;
   font-size: 14px;
-  font-weight: 700;
-  color: #ffffff;
+  font-weight: 600;
+  color: var(--color-text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -127,7 +127,7 @@
   height: 38px;
   border-radius: 50%;
   background: var(--color-accent-primary);
-  color: #000000;
+  color: var(--color-text-on-accent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -163,9 +163,9 @@
 
 .shelfTitle {
   font-size: 22px;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: -0.02em;
-  color: #ffffff;
+  color: var(--color-text-primary);
 }
 
 .shelfSub {
@@ -177,7 +177,7 @@
 .tasteBanner {
   background: linear-gradient(
     135deg,
-    rgba(30, 215, 96, 0.14) 0%,
+    rgba(110, 231, 183, 0.14) 0%,
     rgba(255, 255, 255, 0.04) 55%,
     rgba(139, 92, 246, 0.12) 100%
   );
@@ -214,7 +214,7 @@
   padding: 3px 10px;
   border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.09);
-  color: #ffffff;
+  color: var(--color-text-primary);
   font-size: 12px;
   font-weight: 600;
 }
@@ -233,9 +233,9 @@
   padding: 0 16px;
   border-radius: var(--radius-full);
   background: var(--color-accent-primary);
-  color: #000000;
+  color: var(--color-text-on-accent);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   transition: transform 0.12s ease, background-color 0.14s ease;
 }
 
@@ -252,7 +252,7 @@
   padding: 0 13px;
   border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.09);
-  color: #ffffff;
+  color: var(--color-text-primary);
   font-size: 12px;
   font-weight: 600;
   transition: background-color 0.14s ease;
@@ -295,15 +295,15 @@
 .eyebrow {
   font-size: 13px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--color-text-primary);
 }
 
 .collectionTitle {
   font-size: clamp(32px, 4.2vw, 56px);
-  font-weight: 900;
+  font-weight: 600;
   letter-spacing: -0.03em;
   line-height: 1.06;
-  color: #ffffff;
+  color: var(--color-text-primary);
 }
 
 .collectionDesc {
@@ -314,7 +314,7 @@
 .collectionStats {
   font-size: 13px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--color-text-primary);
 }
 
 .collectionBody {
@@ -380,7 +380,7 @@
 }
 
 .topResultCard:hover {
-  background: #242424;
+  background: var(--color-bg-elevated);
 }
 
 .topResultCover {
@@ -393,9 +393,9 @@
 
 .topResultTitle {
   font-size: 26px;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: -0.02em;
-  color: #ffffff;
+  color: var(--color-text-primary);
 }
 
 .topResultArtist {
@@ -410,9 +410,9 @@
   padding: 3px 10px;
   border-radius: var(--radius-full);
   background: rgba(0, 0, 0, 0.45);
-  color: #ffffff;
+  color: var(--color-text-primary);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .topResultPlay {
@@ -436,8 +436,8 @@
   overflow: hidden;
   text-align: left;
   font-size: 20px;
-  font-weight: 800;
-  color: #ffffff;
+  font-weight: 600;
+  color: var(--color-text-primary);
   letter-spacing: -0.02em;
   transition: transform 0.16s ease, filter 0.16s ease;
 }
@@ -454,4 +454,36 @@
   border: 1px solid rgba(243, 114, 127, 0.4);
   color: #ffd0d5;
   font-size: 13px;
+}
+
+
+.filterChip, .tasteChip {
+  background: var(--color-glass-whisper);
+  border: var(--border-glass);
+  color: var(--color-text-secondary);
+}
+.filterChipActive, .filterChipActive:hover {
+  background: var(--color-glass-active);
+  color: var(--color-text-primary);
+  border-color: var(--color-border-strong);
+}
+.tasteBanner {
+  background: linear-gradient(120deg, var(--color-glass-elevated), var(--color-glass-whisper));
+  border: var(--border-glass);
+}
+.tasteRadioBtn, .quickPlay {
+  background: var(--surface-pearl);
+  color: var(--color-bg-app);
+}
+.quickTile { background: var(--color-glass-whisper); border: var(--border-glass); }
+.quickTile:hover { background: var(--color-glass-elevated); }
+.browseCard {
+  background: linear-gradient(135deg, var(--color-glass-elevated), var(--color-bg-card)) !important;
+  border: var(--border-glass);
+  border-radius: var(--radius-lg);
+  font-weight: 600;
+}
+.browseCard:hover {
+  background: linear-gradient(135deg, var(--color-accent-subtle), var(--color-bg-card)) !important;
+  border-color: var(--color-border-strong);
 }

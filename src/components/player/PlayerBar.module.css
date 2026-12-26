@@ -20,7 +20,7 @@
   height: 56px;
   border-radius: 4px;
   object-fit: cover;
-  background: #242424;
+  background: var(--color-bg-elevated);
   flex-shrink: 0;
   cursor: pointer;
 }
@@ -35,7 +35,7 @@
 .title {
   font-size: 14px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--color-text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -66,8 +66,8 @@
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  background: #ffffff;
-  color: #000000;
+  background: var(--color-text-primary);
+  color: var(--color-text-on-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -109,3 +109,17 @@
 .volSlider {
   width: 96px;
 }
+
+
+.playerBar {
+  margin: 8px 12px 12px;
+  padding: 0 16px;
+  height: var(--playerbar-height);
+  border-radius: 18px;
+  background: var(--color-bg-glass-player);
+  border: 1px solid var(--color-border-strong);
+  box-shadow: var(--shadow-dock);
+  backdrop-filter: var(--blur-dock);
+}
+.playCircle { background: var(--surface-pearl); color: var(--color-bg-app); }
+.timeText { font-family: var(--font-mono); }
