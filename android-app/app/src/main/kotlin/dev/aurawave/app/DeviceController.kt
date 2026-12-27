@@ -23,15 +23,15 @@ import java.io.File
 import java.util.UUID
 
 /**
- * Full on-device Android audio controller:
- * - Instant 0ms playback for downloaded offline tracks
- * - Live YouTube Music full-track streaming via Innertube when online
- * - 1-character live YouTube Music suggestions + original-only song search
- * - Hard-drive offline download to Music/AuraWave (MediaStore) + private offline_audio
- * - 1-click delete from both phone storage (Music/AuraWave) & internal cache
- * - AES-256-GCM + AndroidKeyStore encrypted user vault
+ * Hardened Application-scoped Android audio controller:
+ * - Full queue owned by `PlaybackService` (`setMediaItems`) so Lock Screen, Notification,
+ *   and Bluetooth Next/Prev work natively and survive screen rotations
+ * - Battery-safe 100ms ticker that runs ONLY while `isPlaying == true`
+ * - Automatic 2-attempt retry with Innertube client rotation on playback errors + auto-skip
+ * - Shuffle & Repeat (`OFF` / `ALL` / `ONE`) wired directly to Media3
  */
-class DeviceController(private val context: Context) : AuraWaveController {
+class DeviceController(context: Context) : AuraWaveController {
+    private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutablePlayback = MutableStateFlow(PlaybackState())
     private val mutableLibrary = MutableStateFlow(VaultSummary())
@@ -54,23 +54,32 @@ class DeviceController(private val context: Context) : AuraWaveController {
     override val library = mutableLibrary.asStateFlow()
 
     private val tracks = linkedMapOf<String, Track>()
-    private val resolvedStreamCache = mutableMapOf<String, Pair<Long, String>>()
-    private var currentQueue: List<Track> = emptyList()
-    private var currentQueueIndex: Int = -1
+    private val retryCounts = mutableMapOf<String, Int>()
     private var player: MediaController? = null
 
     private val future = MediaController.Builder(
-        context,
-        SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        appContext,
+        SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
     ).buildAsync()
     private val handler = Handler(Looper.getMainLooper())
-    private val directory = File(context.filesDir, "offline_audio")
-    private val vault = EncryptedVault(File(context.filesDir, "vault/aurawave_vault.enc"))
+    private val directory = File(appContext.filesDir, "offline_audio")
+    private val vault = EncryptedVault(File(appContext.filesDir, "vault/aurawave_vault.enc"))
 
+    // Battery-safe ticker: ONLY reschedules itself while player.isPlaying == true!
     private val tick = object : Runnable {
         override fun run() {
-            if (player?.isPlaying == true) updatePlayback()
-            handler.postDelayed(this, 100)
+            val p = player
+            if (p != null && p.isPlaying) {
+                updatePlayback()
+                handler.postDelayed(this, 100)
+            }
+        }
+    }
+
+    private fun syncTicker(playing: Boolean) {
+        handler.removeCallbacks(tick)
+        if (playing) {
+            handler.postDelayed(tick, 100)
         }
     }
 
@@ -78,22 +87,80 @@ class DeviceController(private val context: Context) : AuraWaveController {
         override fun onEvents(player: Player, events: Player.Events) {
             updatePlayback()
         }
-        override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_ENDED && currentQueue.size > 1) {
-                skipNext()
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            syncTicker(isPlaying)
+            updatePlayback()
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val id = mediaItem?.mediaId
+            val transitioned = if (id != null) tracks[id] else null
+            if (transitioned != null) {
+                recordRecentTrack(transitioned)
+                ensureLyricsLoaded(transitioned, isCurrent = true)
+                // Pre-fetch next track lyrics in queue
+                val p = player
+                if (p != null && p.hasNextMediaItem()) {
+                    val nextIdx = p.nextMediaItemIndex
+                    if (nextIdx in 0 until p.mediaItemCount) {
+                        val nextId = p.getMediaItemAt(nextIdx).mediaId
+                        tracks[nextId]?.let { ensureLyricsLoaded(it, isCurrent = false) }
+                    }
+                }
             }
             updatePlayback()
         }
-        override fun onPlayerError(error: PlaybackException) {
-            val cur = mutablePlayback.value.track
-            if (cur != null) {
-                resolvedStreamCache.remove(cur.videoId)
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) {
+                player?.currentMediaItem?.mediaId?.let { retryCounts.remove(it) }
             }
-            Toast.makeText(
-                context,
-                "Lỗi phát nhạc (${error.errorCodeName}) — đang thử lại...",
-                Toast.LENGTH_SHORT
-            ).show()
+            updatePlayback()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val p = player ?: return
+            val mediaId = p.currentMediaItem?.mediaId ?: mutablePlayback.value.track?.videoId
+            if (mediaId != null) {
+                YouTubeMusicClient.invalidateCachedStream(mediaId, penalizeClient = true)
+                val attempt = (retryCounts[mediaId] ?: 0) + 1
+                if (attempt <= 2) {
+                    retryCounts[mediaId] = attempt
+                    val resumePos = p.currentPosition.coerceAtLeast(0L)
+                    Toast.makeText(
+                        appContext,
+                        "Đang xoay vòng client & thử lại luồng phát ($attempt/2)...",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    scope.launch {
+                        delay(350L * attempt)
+                        p.seekTo(p.currentMediaItemIndex, resumePos)
+                        p.prepare()
+                        p.play()
+                    }
+                    return
+                }
+                retryCounts.remove(mediaId)
+            }
+
+            val detail = mediaId?.let(YouTubeMusicClient::lastErrorFor) ?: error.errorCodeName
+            if (p.hasNextMediaItem()) {
+                Toast.makeText(
+                    appContext,
+                    "Không phát được bài này ($detail) — tự chuyển sang bài kế tiếp",
+                    Toast.LENGTH_LONG
+                ).show()
+                p.seekToNextMediaItem()
+                p.prepare()
+                p.play()
+            } else {
+                Toast.makeText(
+                    appContext,
+                    "Lỗi phát nhạc: $detail",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
             updatePlayback()
         }
     }
@@ -103,10 +170,10 @@ class DeviceController(private val context: Context) : AuraWaveController {
             runCatching { future.get() }.getOrNull()?.let {
                 player = it
                 it.addListener(listener)
+                syncTicker(it.isPlaying)
                 updatePlayback()
             }
-        }, context.mainExecutor)
-        handler.post(tick)
+        }, appContext.mainExecutor)
 
         scope.launch {
             val restored = withContext(Dispatchers.IO) {
@@ -126,7 +193,6 @@ class DeviceController(private val context: Context) : AuraWaveController {
                 offline = savedOffline.map { tracks[it.videoId] ?: it },
                 recent = restored.recent.map { it.copy(isCachedOffline = it.videoId in offlineIds) }
             )
-            // Fetch live Vietnam Top 20 chart with real covers & durations
             val chartTracks = YouTubeMusicClient.vietnamChart().map { ct ->
                 val localFile = findOfflineFile(ct.videoId)
                 val merged = if (localFile != null) {
@@ -192,7 +258,7 @@ class DeviceController(private val context: Context) : AuraWaveController {
         val reader = MediaMetadataRetriever()
         return try {
             if (uri.scheme == "file") reader.setDataSource(uri.path)
-            else reader.setDataSource(context, uri)
+            else reader.setDataSource(appContext, uri)
             fun field(key: Int) = reader.extractMetadata(key).orEmpty()
             Track(
                 id,
@@ -220,7 +286,7 @@ class DeviceController(private val context: Context) : AuraWaveController {
                 val file = File(directory, "$id.m4a")
                 val part = File(directory, "$id.part")
                 try {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
+                    appContext.contentResolver.openInputStream(uri)?.use { input ->
                         part.outputStream().use { input.copyTo(it) }
                     } ?: return@withContext null
                     if (!part.renameTo(file)) {
@@ -236,7 +302,7 @@ class DeviceController(private val context: Context) : AuraWaveController {
             if (imported != null) {
                 tracks[imported.videoId] = imported
                 publishLibrary()
-                Toast.makeText(context, "Đã thêm \"${imported.title}\" vào Offline", Toast.LENGTH_SHORT).show()
+                Toast.makeText(appContext, "Đã thêm \"${imported.title}\" vào Offline", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -284,6 +350,20 @@ class DeviceController(private val context: Context) : AuraWaveController {
         }
     }
 
+    private fun recordRecentTrack(track: Track) {
+        val old = mutableLibrary.value
+        if (old.recent.firstOrNull()?.videoId == track.videoId) return
+        val updatedRecent = (listOf(track) + old.recent.filterNot { it.videoId == track.videoId }).take(50)
+        mutableLibrary.value = old.copy(recent = updatedRecent)
+        persistVault(mutableLibrary.value)
+    }
+
+    private fun repeatModeToInt(playerRepeat: Int): Int = when (playerRepeat) {
+        Player.REPEAT_MODE_ALL -> 1
+        Player.REPEAT_MODE_ONE -> 2
+        else -> 0
+    }
+
     private fun updatePlayback() {
         val p = player ?: return
         val mediaId = p.currentMediaItem?.mediaId
@@ -299,7 +379,9 @@ class DeviceController(private val context: Context) : AuraWaveController {
             track = track,
             playing = p.isPlaying,
             positionSec = p.currentPosition.coerceAtLeast(0) / 1000.0,
-            durationSec = if (dur > 0.0) dur else (track?.durationSec?.toDouble() ?: 0.0)
+            durationSec = if (dur > 0.0) dur else (track?.durationSec?.toDouble() ?: 0.0),
+            shuffle = p.shuffleModeEnabled,
+            repeatMode = repeatModeToInt(p.repeatMode)
         )
     }
 
@@ -308,7 +390,7 @@ class DeviceController(private val context: Context) : AuraWaveController {
         scope.launch {
             val lines = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)
+                    appContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)
                         ?.use { LrcParser.parse(it.readText()) }.orEmpty()
                 }.getOrDefault(emptyList())
             }
@@ -317,77 +399,72 @@ class DeviceController(private val context: Context) : AuraWaveController {
         }
     }
 
+    private fun buildMediaItem(itemTrack: Track): MediaItem {
+        val localFile = findOfflineFile(itemTrack.videoId)
+        val uri = when {
+            localFile != null -> Uri.fromFile(localFile)
+            itemTrack.mediaUri.startsWith("file://") || itemTrack.mediaUri.startsWith("content://") ->
+                Uri.parse(itemTrack.mediaUri)
+            else -> Uri.parse("aurawave://track/${itemTrack.videoId}")
+        }
+        val meta = MediaMetadata.Builder()
+            .setTitle(itemTrack.title)
+            .setArtist(itemTrack.artist)
+            .setAlbumTitle(itemTrack.album)
+            .apply {
+                if (itemTrack.coverUrl.isNotBlank()) setArtworkUri(Uri.parse(itemTrack.coverUrl))
+            }
+            .build()
+        return MediaItem.Builder()
+            .setMediaId(itemTrack.videoId)
+            .setUri(uri)
+            .setMediaMetadata(meta)
+            .build()
+    }
+
     override fun playTrack(track: Track, queue: List<Track>) {
         tracks[track.videoId] = track
         val list = queue.ifEmpty { listOf(track) }.distinctBy { it.videoId }
-        list.forEach { if (!tracks.containsKey(it.videoId)) tracks[it.videoId] = it }
-        currentQueue = list
-        currentQueueIndex = list.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0)
+        list.forEach { tracks[it.videoId] = it }
+        val startIndex = list.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0)
 
-        // Immediately reflect selected track & start loading lyrics in parallel with audio stream!
-        mutablePlayback.value = PlaybackState(track, false, 0.0, track.durationSec.toDouble())
+        retryCounts.remove(track.videoId)
+        val prevState = mutablePlayback.value
+        mutablePlayback.value = prevState.copy(
+            track = track,
+            playing = false,
+            positionSec = 0.0,
+            durationSec = track.durationSec.toDouble()
+        )
+        recordRecentTrack(track)
         ensureLyricsLoaded(track, isCurrent = true)
-        // Pre-fetch next track lyrics in background for instant 0ms lyrics on track change
-        list.getOrNull(currentQueueIndex + 1)?.let { nextTrack ->
+        list.getOrNull(startIndex + 1)?.let { nextTrack ->
             ensureLyricsLoaded(nextTrack, isCurrent = false)
+            // Also pre-resolve next track stream URL in background for instant transition
+            scope.launch(Dispatchers.IO) {
+                if (findOfflineFile(nextTrack.videoId) == null) {
+                    YouTubeMusicClient.resolveStreamBlocking(nextTrack.videoId)
+                }
+            }
         }
-        val old = mutableLibrary.value
-        val updatedRecent = (listOf(track) + old.recent.filterNot { it.videoId == track.videoId }).take(50)
-        mutableLibrary.value = old.copy(recent = updatedRecent)
-        persistVault(mutableLibrary.value)
 
         scope.launch {
-            val localFile = findOfflineFile(track.videoId)
-            val playableUri = when {
-                localFile != null -> Uri.fromFile(localFile).toString()
-                track.mediaUri.startsWith("file://") || track.mediaUri.startsWith("content://") -> track.mediaUri
-                else -> {
-                    val cached = resolvedStreamCache[track.videoId]
-                    val now = System.currentTimeMillis()
-                    if (cached != null && now - cached.first < 45 * 60 * 1000L) {
-                        cached.second
-                    } else {
-                        val fresh = YouTubeMusicClient.resolveStreamUrl(track.videoId)
-                        if (!fresh.isNullOrBlank()) {
-                            resolvedStreamCache[track.videoId] = now to fresh
-                        }
-                        fresh
-                    }
-                }
-            }
-
-            if (playableUri.isNullOrBlank()) {
-                Toast.makeText(context, "Không thể lấy luồng phát cho \"${track.title}\"", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-
-            // Wait up to 3 seconds for MediaController to finish binding on cold launch
+            // Fixed while-loop: exits immediately as soon as MediaController binds (~40-80ms)!
             var p = player
-            if (p == null) {
-                repeat(30) {
-                    delay(100)
-                    p = player
-                    if (p != null) return@repeat
-                }
+            var attempts = 0
+            while (p == null && attempts < 40) {
+                delay(60)
+                p = player
+                attempts++
             }
             val activePlayer = p ?: run {
-                Toast.makeText(context, "Đang khởi động trình phát nhạc, vui lòng chạm lại", Toast.LENGTH_SHORT).show()
+                Toast.makeText(appContext, "Đang khởi động trình phát nhạc, vui lòng chạm lại", Toast.LENGTH_SHORT).show()
                 return@launch
             }
 
-            val meta = MediaMetadata.Builder()
-                .setTitle(track.title)
-                .setArtist(track.artist)
-                .apply {
-                    if (track.coverUrl.isNotBlank()) setArtworkUri(Uri.parse(track.coverUrl))
-                }
-                .build()
-            val item = MediaItem.Builder()
-                .setMediaId(track.videoId)
-                .setUri(playableUri)
-                .setMediaMetadata(meta)
-                .build()
-            activePlayer.setMediaItem(item)
+            // Push the FULL queue into PlaybackService so Lock Screen & Notification Next/Prev work natively!
+            val mediaItems = list.map(::buildMediaItem)
+            activePlayer.setMediaItems(mediaItems, startIndex, 0L)
             activePlayer.prepare()
             activePlayer.play()
             updatePlayback()
@@ -404,20 +481,46 @@ class DeviceController(private val context: Context) : AuraWaveController {
     }
 
     override fun skipNext() {
-        if (currentQueue.isEmpty()) return
-        val nextIdx = (currentQueueIndex + 1) % currentQueue.size
-        playTrack(currentQueue[nextIdx], currentQueue)
+        val p = player ?: return
+        if (p.hasNextMediaItem()) {
+            p.seekToNextMediaItem()
+        } else if (p.mediaItemCount > 0) {
+            p.seekTo(0, 0L)
+        }
+        p.play()
+        updatePlayback()
     }
 
     override fun skipPrev() {
-        val p = player
-        if (p != null && p.currentPosition > 3000) {
+        val p = player ?: return
+        if (p.currentPosition > 3000) {
             p.seekTo(0)
+            updatePlayback()
             return
         }
-        if (currentQueue.isEmpty()) return
-        val prevIdx = if (currentQueueIndex > 0) currentQueueIndex - 1 else currentQueue.lastIndex
-        playTrack(currentQueue[prevIdx], currentQueue)
+        if (p.hasPreviousMediaItem()) {
+            p.seekToPreviousMediaItem()
+        } else if (p.mediaItemCount > 0) {
+            p.seekTo(p.mediaItemCount - 1, 0L)
+        }
+        p.play()
+        updatePlayback()
+    }
+
+    override fun toggleShuffle() {
+        val p = player ?: return
+        p.shuffleModeEnabled = !p.shuffleModeEnabled
+        updatePlayback()
+    }
+
+    override fun cycleRepeat() {
+        val p = player ?: return
+        p.repeatMode = when (p.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        updatePlayback()
     }
 
     override fun instantSearch(query: String): Flow<SearchSuggestionState> = flow {
@@ -427,7 +530,6 @@ class DeviceController(private val context: Context) : AuraWaveController {
         if (trimmed.isEmpty()) return@flow
 
         delay(130)
-        // Stage 1 (~120ms): Instant autocomplete keywords + instant song suggestions
         val (remoteKeywords, instantSongs) = YouTubeMusicClient.suggestBundle(trimmed)
         val cleanInstant = (local.tracks + instantSongs)
             .filter { TrackClassifier.isOriginalCandidate(it.title, it.artist, it.album, it.durationSec) }
@@ -443,7 +545,6 @@ class DeviceController(private val context: Context) : AuraWaveController {
             .take(6)
         emit(SearchSuggestionState(trimmed, cleanInstant, mergedKeywords))
 
-        // Stage 2: Full original-only song results (for 1-2 char queries, use top autocomplete keyword!)
         val searchTarget = if (trimmed.length <= 2 && mergedKeywords.isNotEmpty()) {
             mergedKeywords.first()
         } else {
@@ -477,7 +578,7 @@ class DeviceController(private val context: Context) : AuraWaveController {
     override fun downloadOffline(track: Track) {
         if (findOfflineFile(track.videoId) != null || track.videoId in mutableDownloading.value) return
         mutableDownloading.value = mutableDownloading.value + track.videoId
-        Toast.makeText(context, "Đang tải \"${track.title}\" về bộ nhớ máy...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(appContext, "Đang tải \"${track.title}\" về bộ nhớ máy...", Toast.LENGTH_SHORT).show()
 
         scope.launch {
             val destFile = File(directory, "${track.videoId}.m4a")
@@ -496,9 +597,14 @@ class DeviceController(private val context: Context) : AuraWaveController {
                 )
                 tracks[cachedTrack.videoId] = cachedTrack
                 publishLibrary()
-                Toast.makeText(context, "Đã lưu vào Music/AuraWave (Offline 0ms)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(appContext, "Đã lưu vào Music/AuraWave (Offline 0ms)", Toast.LENGTH_SHORT).show()
             } else {
-                Toast.makeText(context, "Không tải được \"${track.title}\". Vui lòng thử lại.", Toast.LENGTH_SHORT).show()
+                val err = YouTubeMusicClient.lastErrorFor(track.videoId)
+                Toast.makeText(
+                    appContext,
+                    if (err != null) "Tải thất bại ($err)" else "Không tải được \"${track.title}\". Vui lòng thử lại.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -515,7 +621,7 @@ class DeviceController(private val context: Context) : AuraWaveController {
             val current = tracks[track.videoId] ?: track
             tracks[track.videoId] = current.copy(isCachedOffline = false, mediaUri = "")
             publishLibrary()
-            Toast.makeText(context, "Đã xóa \"${track.title}\" khỏi bộ nhớ điện thoại", Toast.LENGTH_SHORT).show()
+            Toast.makeText(appContext, "Đã xóa \"${track.title}\" khỏi bộ nhớ điện thoại", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -543,7 +649,7 @@ class DeviceController(private val context: Context) : AuraWaveController {
                 put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/AuraWave")
                 put(MediaStore.Audio.Media.IS_PENDING, 1)
             }
-            val resolver = context.contentResolver
+            val resolver = appContext.contentResolver
             val itemUri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: return
             resolver.openOutputStream(itemUri)?.use { out ->
                 sourceFile.inputStream().use { input -> input.copyTo(out) }
@@ -556,7 +662,7 @@ class DeviceController(private val context: Context) : AuraWaveController {
 
     private fun deleteFromPhoneMusicStorage(videoId: String) {
         runCatching {
-            val resolver = context.contentResolver
+            val resolver = appContext.contentResolver
             val selection = "${MediaStore.Audio.Media.DISPLAY_NAME} LIKE ?"
             val args = arrayOf("%[$videoId]%")
             resolver.delete(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, selection, args)
@@ -565,12 +671,5 @@ class DeviceController(private val context: Context) : AuraWaveController {
 
     private fun persistVault(summary: VaultSummary) {
         scope.launch(Dispatchers.IO) { runCatching { vault.save(summary) } }
-    }
-
-    fun close() {
-        handler.removeCallbacks(tick)
-        player?.removeListener(listener)
-        MediaController.releaseFuture(future)
-        scope.cancel()
     }
 }

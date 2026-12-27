@@ -14,6 +14,7 @@ import {
   API_BASE,
   apiFetch,
   consumeAndScrubLegacyLocalStorage,
+  diagnoseStreamFailure,
   fetchVaultState,
   greeting,
   prewarmTracks,
@@ -22,6 +23,16 @@ import {
   streamUrl,
   totalDurationLabel,
 } from './lib/api';
+import {
+  buildShuffledIds,
+  navBack,
+  navForward,
+  navPush,
+  NavState,
+  shouldIgnoreSpacebarTarget,
+  stepQueueNext,
+  stepQueuePrev,
+} from './lib/queue';
 import { useDominantColor } from './hooks/useDominantColor';
 import { TitleBar } from './components/player/TitleBar';
 import { Sidebar } from './components/player/Sidebar';
@@ -141,46 +152,31 @@ export const App: React.FC = () => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
   const searchSeqRef = useRef(0);
+  const playSeqRef = useRef(0);
+  const retryTimerRef = useRef<number | null>(null);
 
-  // Navigation history stack
-  const [navStack, setNavStack] = useState<View[]>([{ kind: 'home' }]);
-  const [navIndex, setNavIndex] = useState(0);
-  const activeView = navStack[navIndex] || { kind: 'home' };
+  // Atomic navigation history state (eliminates stale closure bugs on rapid clicks)
+  const [nav, setNav] = useState<NavState>({
+    stack: [{ kind: 'home' }],
+    index: 0,
+  });
+  const activeView = nav.stack[nav.index] || { kind: 'home' };
 
   useEffect(() => {
     scrollAreaRef.current?.scrollTo({ top: 0 });
-  }, [navIndex, activeView.kind]);
+  }, [nav.index, activeView.kind]);
 
-  const navigateTo = useCallback(
-    (next: View) => {
-      setNavStack((prev) => {
-        const cur = prev[navIndex];
-        if (
-          cur &&
-          cur.kind === next.kind &&
-          (cur.kind !== 'collection' ||
-            (next.kind === 'collection' && cur.id === next.id))
-        ) {
-          return prev;
-        }
-        const sliced = prev.slice(0, navIndex + 1);
-        return [...sliced, next];
-      });
-      setNavIndex((prev) => {
-        const cur = navStack[prev];
-        if (
-          cur &&
-          cur.kind === next.kind &&
-          (cur.kind !== 'collection' ||
-            (next.kind === 'collection' && cur.id === next.id))
-        ) {
-          return prev;
-        }
-        return prev + 1;
-      });
-    },
-    [navIndex, navStack]
-  );
+  useEffect(() => {
+    return () => {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+      }
+    };
+  }, []);
+
+  const navigateTo = useCallback((next: View) => {
+    setNav((prev) => navPush(prev, next));
+  }, []);
 
   const [homeFilter, setHomeFilter] = useState<'all' | 'vn' | 'intl'>('all');
   const [homeSections, setHomeSections] = useState<HomeSection[]>([]);
@@ -211,6 +207,7 @@ export const App: React.FC = () => {
   const [recsLoading, setRecsLoading] = useState(false);
 
   const [queue, setQueue] = useState<Track[]>([]);
+  const [shuffledIds, setShuffledIds] = useState<string[]>([]);
   const [playingCollectionId, setPlayingCollectionId] = useState<string | null>(
     null
   );
@@ -525,8 +522,16 @@ export const App: React.FC = () => {
       const audio = audioRef.current;
       if (!audio) return;
 
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+
       if (contextList && contextList.length > 0) {
         setQueue(contextList);
+        if (shuffle) {
+          setShuffledIds(buildShuffledIds(contextList, track.videoId));
+        }
         setRightPanelMode('queue');
       }
       setPlayingCollectionId(collectionId);
@@ -537,6 +542,7 @@ export const App: React.FC = () => {
         return;
       }
 
+      const seq = ++playSeqRef.current;
       setErrorMsg(null);
       setCurrentTrack(track);
       recordRecent(track);
@@ -550,68 +556,76 @@ export const App: React.FC = () => {
       audio
         .play()
         .then(() => {
+          if (seq !== playSeqRef.current) return;
           setIsPlaying(true);
-          setTimeout(refreshCacheList, 6000);
+          window.setTimeout(refreshCacheList, 6000);
         })
         .catch((err: any) => {
-          // Ignore AbortError when user rapidly clicks another song while loading
-          if (err?.name === 'AbortError') return;
-          // Auto-retry once after 900ms for cold/fallback stream extraction
-          window.setTimeout(() => {
-            if (audioRef.current?.src && audioRef.current.paused) {
-              audioRef.current.load();
-              audioRef.current
+          if (seq !== playSeqRef.current || err?.name === 'AbortError') return;
+          // Auto-retry once after 900ms, guarded by seq + cancelable retryTimerRef
+          retryTimerRef.current = window.setTimeout(() => {
+            retryTimerRef.current = null;
+            if (seq !== playSeqRef.current) return;
+            const curAudio = audioRef.current;
+            if (curAudio && curAudio.src && curAudio.paused) {
+              curAudio.load();
+              curAudio
                 .play()
                 .then(() => {
+                  if (seq !== playSeqRef.current) return;
                   setIsPlaying(true);
                   setIsBuffering(false);
                 })
-                .catch((retryErr: any) => {
-                  if (retryErr?.name === 'AbortError') return;
+                .catch(async (retryErr: any) => {
+                  if (seq !== playSeqRef.current || retryErr?.name === 'AbortError') return;
                   setIsBuffering(false);
-                  setErrorMsg(
-                    `Bài hát "${track.title}" hiện bị giới hạn bản quyền vùng hoặc độ tuổi trên YouTube.`
-                  );
+                  const realReason = await diagnoseStreamFailure(track.videoId, track.title);
+                  if (seq === playSeqRef.current) {
+                    setErrorMsg(realReason);
+                  }
                 });
             }
           }, 900);
         });
     },
-    [currentTrack, recordRecent, refreshCacheList]
+    [currentTrack, shuffle, recordRecent, refreshCacheList]
   );
+
+  const toggleShuffleMode = useCallback(() => {
+    setShuffle((prev) => {
+      const next = !prev;
+      if (next) {
+        setShuffledIds(buildShuffledIds(queue, currentTrack?.videoId));
+      } else {
+        setShuffledIds([]);
+      }
+      return next;
+    });
+  }, [queue, currentTrack?.videoId]);
 
   const handleTogglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
 
     if (!audio.src) {
-      setIsBuffering(true);
-      recordRecent(currentTrack);
-      sendTasteEvent({ eventType: 'play', track: currentTrack });
-      audio.src = streamUrl(currentTrack);
-      audio
-        .play()
-        .then(() => setTimeout(refreshCacheList, 6000))
-        .catch(() => setIsBuffering(false));
+      playTrack(currentTrack, queue.length ? queue : undefined, playingCollectionId);
       return;
     }
 
     if (audio.paused) audio.play().catch(() => {});
     else audio.pause();
-  }, [currentTrack, recordRecent, refreshCacheList]);
+  }, [currentTrack, queue, playingCollectionId, playTrack]);
 
   const handleNext = useCallback(() => {
     if (!queue.length || !currentTrack) return;
-    if (shuffle && queue.length > 1) {
-      const pool = queue.filter((t) => t.videoId !== currentTrack.videoId);
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      if (pick) playTrack(pick, undefined, playingCollectionId);
-      return;
+    if (audioRef.current && audioRef.current.currentTime > 3 && audioRef.current.currentTime < 20) {
+      sendTasteEvent({ eventType: 'skip', track: currentTrack });
     }
-    const idx = queue.findIndex((t) => t.videoId === currentTrack.videoId);
-    const nextIdx = idx >= 0 ? (idx + 1) % queue.length : 0;
-    playTrack(queue[nextIdx], undefined, playingCollectionId);
-  }, [queue, currentTrack, shuffle, playTrack, playingCollectionId]);
+    const nextTrack = stepQueueNext(queue, currentTrack.videoId, shuffle, shuffledIds);
+    if (nextTrack) {
+      playTrack(nextTrack, undefined, playingCollectionId);
+    }
+  }, [queue, currentTrack, shuffle, shuffledIds, playTrack, playingCollectionId]);
 
   const handlePrev = useCallback(() => {
     const audio = audioRef.current;
@@ -620,10 +634,11 @@ export const App: React.FC = () => {
       return;
     }
     if (!queue.length || !currentTrack) return;
-    const idx = queue.findIndex((t) => t.videoId === currentTrack.videoId);
-    const prevIdx = idx > 0 ? idx - 1 : queue.length - 1;
-    playTrack(queue[prevIdx], undefined, playingCollectionId);
-  }, [queue, currentTrack, playTrack, playingCollectionId]);
+    const prevTrack = stepQueuePrev(queue, currentTrack.videoId, shuffle, shuffledIds);
+    if (prevTrack) {
+      playTrack(prevTrack, undefined, playingCollectionId);
+    }
+  }, [queue, currentTrack, shuffle, shuffledIds, playTrack, playingCollectionId]);
 
   const handleSeek = useCallback((sec: number) => {
     const audio = audioRef.current;
@@ -651,11 +666,10 @@ export const App: React.FC = () => {
     [showToast, refreshRecommendations]
   );
 
-  // Global Spacebar play/pause when not focused in an input
+  // Global Spacebar play/pause when not focused in an interactive control (input/button/link/slider)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (shouldIgnoreSpacebarTarget(e.target)) return;
       if (e.code === 'Space') {
         e.preventDefault();
         handleTogglePlay();
@@ -814,12 +828,10 @@ export const App: React.FC = () => {
       <LaunchIntro isReady={vaultReady && !homeLoading} />
       <TitleBar
         isHome={activeView.kind === 'home'}
-        canGoBack={navIndex > 0}
-        canGoForward={navIndex < navStack.length - 1}
-        onBack={() => setNavIndex((i) => Math.max(0, i - 1))}
-        onForward={() =>
-          setNavIndex((i) => Math.min(navStack.length - 1, i + 1))
-        }
+        canGoBack={nav.index > 0}
+        canGoForward={nav.index < nav.stack.length - 1}
+        onBack={() => setNav(navBack)}
+        onForward={() => setNav(navForward)}
         onGoHome={() => navigateTo({ kind: 'home' })}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
@@ -1286,7 +1298,7 @@ export const App: React.FC = () => {
                         shuffle ? 'aw-icon-btn--active' : ''
                       }`}
                       style={{ width: 40, height: 40 }}
-                      onClick={() => setShuffle((s) => !s)}
+                      onClick={toggleShuffleMode}
                       title="Phát trộn bài"
                     >
                       <Shuffle size={22} />
@@ -1552,7 +1564,7 @@ export const App: React.FC = () => {
           setVolume(v);
         }}
         onToggleMute={() => setIsMuted((m) => !m)}
-        onToggleShuffle={() => setShuffle((s) => !s)}
+        onToggleShuffle={toggleShuffleMode}
         onCycleRepeat={() =>
           setRepeatMode((m) =>
             m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'
@@ -1592,6 +1604,17 @@ export const App: React.FC = () => {
         onPause={() => setIsPlaying(false)}
         onWaiting={() => setIsBuffering(true)}
         onPlaying={() => setIsBuffering(false)}
+        onError={async () => {
+          const cur = currentTrack;
+          const seq = playSeqRef.current;
+          setIsBuffering(false);
+          setIsPlaying(false);
+          if (!cur || retryTimerRef.current !== null) return;
+          const realReason = await diagnoseStreamFailure(cur.videoId, cur.title);
+          if (seq === playSeqRef.current) {
+            setErrorMsg(realReason);
+          }
+        }}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) => {
           if (

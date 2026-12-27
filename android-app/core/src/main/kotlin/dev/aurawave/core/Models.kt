@@ -20,7 +20,14 @@ data class SmartPlaylist(
 )
 data class VaultSummary(val favorites: List<Track> = emptyList(), val offline: List<Track> = emptyList(), val recent: List<Track> = emptyList())
 data class SearchSuggestionState(val query: String = "", val tracks: List<Track> = emptyList(), val keywords: List<String> = emptyList())
-data class PlaybackState(val track: Track? = null, val playing: Boolean = false, val positionSec: Double = 0.0, val durationSec: Double = 0.0)
+data class PlaybackState(
+    val track: Track? = null,
+    val playing: Boolean = false,
+    val positionSec: Double = 0.0,
+    val durationSec: Double = 0.0,
+    val shuffle: Boolean = false,
+    val repeatMode: Int = 0
+)
 
 interface AuraWaveController {
     val playback: StateFlow<PlaybackState>
@@ -30,6 +37,8 @@ interface AuraWaveController {
     fun seekTo(sec: Double)
     fun skipNext()
     fun skipPrev()
+    fun toggleShuffle() {}
+    fun cycleRepeat() {}
     fun instantSearch(query: String): Flow<SearchSuggestionState>
     fun downloadOffline(track: Track)
     fun deleteOffline(track: Track)

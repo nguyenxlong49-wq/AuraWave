@@ -1,5 +1,5 @@
 const { app, BrowserWindow, dialog, ipcMain, session, shell } = require('electron');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const crypto = require('crypto');
 const path = require('path');
 const net = require('net');
@@ -11,6 +11,47 @@ const isCaptureMode = process.argv.includes('--capture-screenshots');
 const isDevMode =
   !app.isPackaged &&
   (process.argv.includes('--dev') || process.env.AURAWAVE_DEV === '1');
+
+function resolveUserDataDir() {
+  try {
+    const dir = path.join(app.getPath('appData'), 'AuraWave');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  } catch {
+    return path.resolve(__dirname, '..');
+  }
+}
+
+function appendRotatingLog(fileName, level, message) {
+  try {
+    const logsDir = path.join(resolveUserDataDir(), 'logs');
+    fs.mkdirSync(logsDir, { recursive: true });
+    const logFile = path.join(logsDir, fileName);
+    try {
+      const st = fs.statSync(logFile);
+      if (st.size > 2 * 1024 * 1024) {
+        const oldFile = `${logFile}.old`;
+        try { fs.unlinkSync(oldFile); } catch {}
+        fs.renameSync(logFile, oldFile);
+      }
+    } catch {}
+    const clean = String(message || '').replace(/[\r\n]+/g, ' ').slice(0, 800);
+    fs.appendFileSync(
+      logFile,
+      `[${new Date().toISOString()}] [${level}] ${clean}\n`,
+      'utf8'
+    );
+  } catch {
+    // ignore logging I/O error
+  }
+}
+
+// Single-instance lock: launching AuraWave a second time focuses the existing window
+// instead of failing with "Port 47831 is already used"
+const gotSingleInstanceLock = isCaptureMode ? true : app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+}
 
 // OWASP MASVS-AUTH-1: Cryptographically random 256-bit per-launch session secret
 const SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
@@ -114,13 +155,7 @@ function verifyRustBinaryIntegrity(rustExePath) {
 }
 
 async function ensureEmbeddedAudioServer() {
-  let userDataDir = path.resolve(__dirname, '..');
-  try {
-    userDataDir = path.join(app.getPath('appData'), 'AuraWave');
-    fs.mkdirSync(userDataDir, { recursive: true });
-  } catch {
-    // ignore
-  }
+  const userDataDir = resolveUserDataDir();
 
   const existingHealth = await probeAuraWaveHealth(47831);
   if (existingHealth) {
@@ -147,10 +182,11 @@ async function ensureEmbeddedAudioServer() {
   }
 
   try {
+    appendRotatingLog('electron.log', 'INFO', `Spawning Rust backend: ${rustExe}`);
     rustServerProc = spawn(rustExe, [], {
       cwd: workDir,
       windowsHide: true,
-      stdio: 'ignore',
+      stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         SystemRoot: process.env.SystemRoot || 'C:\\Windows',
         WINDIR: process.env.WINDIR || 'C:\\Windows',
@@ -167,8 +203,24 @@ async function ensureEmbeddedAudioServer() {
         AURAWAVE_BUNDLED_YTDLP: bundledYtdlp,
       },
     });
-    rustServerProc.on('error', () => {});
+    if (rustServerProc.stdout) {
+      rustServerProc.stdout.on('data', (chunk) => {
+        appendRotatingLog('backend.log', 'STDOUT', chunk.toString('utf8'));
+      });
+    }
+    if (rustServerProc.stderr) {
+      rustServerProc.stderr.on('data', (chunk) => {
+        appendRotatingLog('backend.log', 'STDERR', chunk.toString('utf8'));
+      });
+    }
+    rustServerProc.on('exit', (code, signal) => {
+      appendRotatingLog('electron.log', 'WARN', `Rust backend exited (code=${code}, signal=${signal})`);
+    });
+    rustServerProc.on('error', (err) => {
+      appendRotatingLog('electron.log', 'ERROR', `Rust backend process error: ${err?.message || err}`);
+    });
   } catch (err) {
+    appendRotatingLog('electron.log', 'ERROR', `Spawn failed: ${err?.message || err}`);
     throw new Error(`Failed to start AuraWave backend: ${err?.message || String(err)}`);
   }
 
@@ -182,13 +234,27 @@ async function ensureEmbeddedAudioServer() {
 }
 
 function stopEmbeddedAudioServer() {
-  if (rustServerProc && !rustServerProc.killed) {
+  if (!rustServerProc) return;
+  const pid = rustServerProc.pid;
+  rustServerProc = null;
+  if (!pid) return;
+  appendRotatingLog('electron.log', 'INFO', `Stopping backend process tree (PID=${pid})`);
+  if (process.platform === 'win32') {
     try {
-      rustServerProc.kill();
+      // Kill the entire process tree (/T) so child yt-dlp.exe workers never stay orphaned
+      execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      return;
     } catch {
-      // ignore
+      // fall through
     }
-    rustServerProc = null;
+  }
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch {
+    // ignore
   }
 }
 
@@ -342,26 +408,37 @@ ipcMain.handle('window:is-maximized', (event) => {
   return mainWindow ? mainWindow.isMaximized() : false;
 });
 
-app.whenReady().then(async () => {
-  hardenElectronSession();
-  try {
-    await ensureEmbeddedAudioServer();
-  } catch (err) {
-    const msg = err?.message || String(err);
-    console.error('[AuraWave] Startup aborted:', msg);
-    if (!isCaptureMode) {
-      dialog.showErrorBox('AuraWave — Cảnh báo khởi động', msg);
-    }
-    stopEmbeddedAudioServer();
-    app.quit();
-    return;
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
   }
-  createWindow();
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
-  });
 });
+
+if (gotSingleInstanceLock) {
+  app.whenReady().then(async () => {
+    hardenElectronSession();
+    try {
+      await ensureEmbeddedAudioServer();
+    } catch (err) {
+      const msg = err?.message || String(err);
+      appendRotatingLog('electron.log', 'ERROR', `Startup aborted: ${msg}`);
+      console.error('[AuraWave] Startup aborted:', msg);
+      if (!isCaptureMode) {
+        dialog.showErrorBox('AuraWave — Cảnh báo khởi động', msg);
+      }
+      stopEmbeddedAudioServer();
+      app.quit();
+      return;
+    }
+    createWindow();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+}
 
 app.on('before-quit', () => {
   stopEmbeddedAudioServer();

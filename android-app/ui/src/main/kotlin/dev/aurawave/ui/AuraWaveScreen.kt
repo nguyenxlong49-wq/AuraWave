@@ -90,6 +90,8 @@ data class ScreenState(
     val playing: Boolean = false,
     val positionSec: Double = 0.0,
     val durationSec: Double = 0.0,
+    val shuffle: Boolean = false,
+    val repeatMode: Int = 0,
     val home: List<TasteSection> = emptyList(),
     val lyrics: List<LyricLine> = emptyList(),
     val lyricsLoading: Boolean = false,
@@ -100,7 +102,7 @@ data class ScreenState(
     val smartPlaylists: List<SmartPlaylistUi> = emptyList(),
     val smartRefreshing: Boolean = false,
     val downloadingIds: Set<String> = emptySet(),
-    val appVersion: String = "3.7",
+    val appVersion: String = "3.8",
     val updatePrompt: UpdatePromptState? = null
 )
 
@@ -110,6 +112,8 @@ interface ScreenActions {
     fun seekTo(sec: Double)
     fun skipNext()
     fun skipPrev()
+    fun toggleShuffle() {}
+    fun cycleRepeat() {}
     fun search(query: String)
     fun downloadOffline(track: Track)
     fun deleteOffline(track: Track) {}
@@ -933,13 +937,20 @@ private fun NowPlayingView(
                 }
             }
 
-            // Transport with 66dp Luminous Liquid Glass Play Orb
+            // Transport with 66dp Luminous Liquid Glass Play Orb + Interactive Shuffle & Repeat
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Shuffle, null, Modifier.size(20.dp), tint = T.Slate)
+                IconButton(onClick = actions::toggleShuffle) {
+                    Icon(
+                        Icons.Rounded.Shuffle,
+                        "Phát trộn bài",
+                        Modifier.size(21.dp),
+                        tint = if (state.shuffle) T.Mint else T.Slate
+                    )
+                }
                 IconButton(onClick = actions::skipPrev) {
                     Icon(Icons.Rounded.SkipPrevious, "Bài trước", Modifier.size(30.dp), tint = T.Pearl)
                 }
@@ -958,7 +969,14 @@ private fun NowPlayingView(
                 IconButton(onClick = actions::skipNext) {
                     Icon(Icons.Rounded.SkipNext, "Bài tiếp", Modifier.size(30.dp), tint = T.Pearl)
                 }
-                Icon(Icons.Rounded.Repeat, null, Modifier.size(20.dp), tint = T.Muted)
+                IconButton(onClick = actions::cycleRepeat) {
+                    Icon(
+                        if (state.repeatMode == 2) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                        "Chế độ lặp lại",
+                        Modifier.size(21.dp),
+                        tint = if (state.repeatMode > 0) T.Mint else T.Muted
+                    )
+                }
             }
 
             // Bottom Floating Liquid Glass Action Capsule (Lyrics + Queue)

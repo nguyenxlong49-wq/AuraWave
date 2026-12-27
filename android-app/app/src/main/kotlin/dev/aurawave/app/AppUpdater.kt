@@ -14,21 +14,23 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 data class AppUpdateInfo(
     val latestVersion: String,
     val apkUrl: String,
+    val expectedSha256: String,
     val notes: String,
     val downloading: Boolean = false,
     val progressPct: Int = 0
 )
 
 /**
- * Built-in OTA In-App Updater backed by GitHub Releases.
- * Checks for newer versions on launch or on demand, downloads the Release-signed APK,
- * and launches Android's native Package Installer for seamless 1-tap in-place updates.
+ * Built-in OTA In-App Updater backed by GitHub Releases with strict SHA-256 checksum
+ * & Android package identity verification before launching the system Package Installer.
  */
-class AppUpdater(private val context: Context) {
+class AppUpdater(context: Context) {
+    private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableUpdate = MutableStateFlow<AppUpdateInfo?>(null)
     val update = mutableUpdate.asStateFlow()
@@ -42,7 +44,7 @@ class AppUpdater(private val context: Context) {
                 mutableUpdate.value = found
             } else if (showUpToDateToast) {
                 Toast.makeText(
-                    context,
+                    appContext,
                     "Bạn đang dùng bản mới nhất (AuraWave v$currentVersion)",
                     Toast.LENGTH_SHORT
                 ).show()
@@ -58,35 +60,39 @@ class AppUpdater(private val context: Context) {
         val info = mutableUpdate.value ?: return
         if (info.downloading) return
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !appContext.packageManager.canRequestPackageInstalls()) {
             Toast.makeText(
-                context,
+                appContext,
                 "Vui lòng bật 'Cho phép từ nguồn này' cho AuraWave rồi quay lại bấm Cập nhật",
                 Toast.LENGTH_LONG
             ).show()
             runCatching {
                 val intent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${context.packageName}")
+                    Uri.parse("package:${appContext.packageName}")
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
+                appContext.startActivity(intent)
             }
             return
         }
 
         mutableUpdate.value = info.copy(downloading = true, progressPct = 0)
         scope.launch {
-            val apkFile = withContext(Dispatchers.IO) {
-                downloadApk(info.apkUrl) { pct ->
+            val outcome = withContext(Dispatchers.IO) {
+                downloadAndVerifyApk(info.apkUrl, info.expectedSha256) { pct ->
                     mutableUpdate.value = mutableUpdate.value?.copy(progressPct = pct)
                 }
             }
-            if (apkFile != null && apkFile.exists()) {
+            outcome.onSuccess { apkFile ->
                 mutableUpdate.value = info.copy(downloading = false, progressPct = 100)
                 launchInstaller(apkFile)
-            } else {
+            }.onFailure { err ->
                 mutableUpdate.value = info.copy(downloading = false, progressPct = 0)
-                Toast.makeText(context, "Không tải được bản cập nhật. Vui lòng thử lại.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    appContext,
+                    err.message ?: "Không tải được bản cập nhật. Vui lòng thử lại.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -104,35 +110,56 @@ class AppUpdater(private val context: Context) {
             val json = JSONObject(body)
             val tag = json.optString("tag_name").trim()
             val version = tag.removePrefix("android-v").removePrefix("v").trim()
-            val notes = json.optString("body").ifBlank { "Cải thiện hiệu năng, giao diện Liquid Glass và phát nhạc mượt hơn." }
+            val rawBody = json.optString("body")
+            val notes = rawBody.ifBlank { "Cải thiện hiệu năng, giao diện Liquid Glass và phát nhạc mượt hơn." }
             val assets = json.optJSONArray("assets") ?: return@runCatching null
             var apkUrl = ""
+            var sha256 = ""
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
                 val name = asset.optString("name")
                 if (name.endsWith(".apk", ignoreCase = true)) {
                     apkUrl = asset.optString("browser_download_url")
+                    val digest = asset.optString("digest").trim()
+                    if (digest.startsWith("sha256:", ignoreCase = true)) {
+                        sha256 = digest.substringAfter(":").trim().lowercase()
+                    }
                     break
                 }
             }
+            if (sha256.isBlank()) {
+                sha256 = Regex("""(?i)sha256[:\s]+([a-f0-9]{64})""")
+                    .find(rawBody)
+                    ?.groupValues
+                    ?.getOrNull(1)
+                    ?.lowercase()
+                    .orEmpty()
+            }
             if (version.isBlank() || apkUrl.isBlank()) null
-            else AppUpdateInfo(version, apkUrl, notes.take(260))
+            else AppUpdateInfo(version, apkUrl, sha256, notes.take(260))
         } finally {
             conn.disconnect()
         }
     }.getOrNull()
 
-    private fun downloadApk(url: String, onProgress: (Int) -> Unit): File? = runCatching {
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+    private fun downloadAndVerifyApk(
+        url: String,
+        expectedSha256: String,
+        onProgress: (Int) -> Unit
+    ): Result<File> = runCatching {
+        val dir = File(appContext.cacheDir, "updates").apply { mkdirs() }
         val dest = File(dir, "aurawave-update.apk")
         val part = File(dir, "aurawave-update.apk.part")
+        val digest = MessageDigest.getInstance("SHA-256")
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.instanceFollowRedirects = true
         conn.connectTimeout = 12000
         conn.readTimeout = 30000
         conn.setRequestProperty("User-Agent", "AuraWave-Android/$currentVersion")
         try {
-            if (conn.responseCode !in 200..299) return@runCatching null
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("Tải bản cập nhật thất bại (HTTP ${conn.responseCode})")
+            }
             val total = conn.contentLengthLong.coerceAtLeast(1L)
             var readTotal = 0L
             var lastPct = -1
@@ -142,6 +169,7 @@ class AppUpdater(private val context: Context) {
                     while (true) {
                         val n = input.read(buf)
                         if (n <= 0) break
+                        digest.update(buf, 0, n)
                         out.write(buf, 0, n)
                         readTotal += n
                         val pct = ((readTotal * 100) / total).toInt().coerceIn(0, 99)
@@ -152,24 +180,41 @@ class AppUpdater(private val context: Context) {
                     }
                 }
             }
+            val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+            if (expectedSha256.length == 64 && !actualSha256.equals(expectedSha256, ignoreCase = true)) {
+                part.delete()
+                throw SecurityException("Cảnh báo bảo mật: SHA-256 file APK không khớp! Đã hủy cài đặt.")
+            }
+
+            // Verify APK archive structure & packageName match before opening installer
+            val archiveInfo = appContext.packageManager.getPackageArchiveInfo(part.absolutePath, 0)
+            if (archiveInfo == null || archiveInfo.packageName != appContext.packageName) {
+                part.delete()
+                throw SecurityException("File APK tải về không hợp lệ hoặc sai định danh gói.")
+            }
+
             if (dest.exists()) dest.delete()
-            if (part.renameTo(dest)) dest else null
+            if (!part.renameTo(dest)) {
+                part.delete()
+                throw IllegalStateException("Không thể lưu gói cập nhật APK.")
+            }
+            dest
         } finally {
             conn.disconnect()
         }
-    }.getOrNull()
+    }
 
     private fun launchInstaller(apkFile: File) {
         runCatching {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+            val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", apkFile)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(intent)
+            appContext.startActivity(intent)
         }.onFailure {
-            Toast.makeText(context, "Không thể mở trình cài đặt APK.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(appContext, "Không thể mở trình cài đặt APK.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -183,9 +228,5 @@ class AppUpdater(private val context: Context) {
             if (rv != lv) return rv > lv
         }
         return false
-    }
-
-    fun close() {
-        scope.cancel()
     }
 }

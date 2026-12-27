@@ -1,3 +1,4 @@
+mod logger;
 mod lyrics;
 mod models;
 mod recommend;
@@ -86,11 +87,18 @@ struct PrewarmPayload {
     artist: Option<String>,
 }
 
+/// Strict 11-character YouTube videoId validator (consistent across Windows & Android).
 fn sanitize_video_id(raw: &str) -> String {
-    raw.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-        .take(20)
-        .collect()
+    let trimmed = raw.trim();
+    if trimmed.len() == 11
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        trimmed.to_string()
+    } else {
+        String::new()
+    }
 }
 
 fn sanitize_text(raw: &str, max_chars: usize) -> String {
@@ -451,10 +459,11 @@ async fn api_download(State(state): State<SharedState>, Json(track): Json<TrackM
     match stream::ensure_full_file_cached(state, track.video_id.clone(), track, None).await {
         Some(cached_path) => {
             let exported = stream::export_track_to_user_music_dir(
-                &meta_for_export.video_id,
-                &meta_for_export,
-                &cached_path,
-            );
+                meta_for_export.video_id.clone(),
+                meta_for_export,
+                cached_path,
+            )
+            .await;
             Json(json!({
                 "cached": true,
                 "savedToMusicFolder": exported.is_some()
@@ -746,6 +755,29 @@ async fn api_recommendations(
     Json(recs)
 }
 
+async fn api_stream_error(
+    State(state): State<SharedState>,
+    AxumPath(raw_id): AxumPath<String>,
+) -> impl IntoResponse {
+    let video_id = sanitize_video_id(&raw_id);
+    if video_id.is_empty() {
+        return Json(json!({ "ok": false, "error": "Invalid videoId" }));
+    }
+    let err = stream::get_last_stream_error(&state, &video_id).await;
+    Json(json!({ "ok": true, "videoId": video_id, "error": err }))
+}
+
+async fn api_ytdlp_update(State(state): State<SharedState>) -> impl IntoResponse {
+    match stream::update_ytdlp_binary(&state).await {
+        Ok(msg) => Json(json!({ "ok": true, "message": msg })).into_response(),
+        Err(err) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "ok": false, "error": err })),
+        )
+            .into_response(),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     if is_debugger_attached() {
@@ -790,12 +822,15 @@ async fn main() {
         .unwrap_or_else(|_| root_dir.join("server").join("bin").join("yt-dlp.exe"));
 
     let bin_dir = data_dir.join("bin");
+    let logs_dir = data_dir.join("logs");
+    let log_file_path = logs_dir.join("backend.log");
     let cache_audio_dir = data_dir.join("cache").join("audio");
     let legacy_cache_index_file = data_dir.join("cache").join("index.json");
     let legacy_taste_file = data_dir.join("taste_profile.json");
     let ytdlp_path = bin_dir.join("yt-dlp.exe");
 
     let _ = std::fs::create_dir_all(&bin_dir);
+    let _ = std::fs::create_dir_all(&logs_dir);
     let _ = std::fs::create_dir_all(&cache_audio_dir);
 
     // Open AES-256-GCM + Windows DPAPI Encrypted MongoDB Vault
@@ -844,11 +879,16 @@ async fn main() {
         vault,
         session_token,
         cache_audio_dir,
+        log_file_path,
         legacy_cache_index_file,
         legacy_taste_file,
         ytdlp_path,
         bundled_ytdlp,
+        cache_index_lock: std::sync::Mutex::new(()),
         stream_cache: RwLock::new(HashMap::new()),
+        client_cooldowns: RwLock::new(HashMap::new()),
+        visitor_data_cache: RwLock::new(None),
+        last_stream_errors: RwLock::new(HashMap::new()),
         fallback_id_map: RwLock::new(HashMap::new()),
         active_downloads: Mutex::new(HashMap::new()),
         search_cache: RwLock::new(HashMap::new()),
@@ -858,6 +898,7 @@ async fn main() {
         home_cache: RwLock::new(None),
         taste: RwLock::new(initial_taste),
     });
+    logger::info(&state, "AuraWave Rust backend initialized");
 
     // Strict Loopback CORS Policy (blocks arbitrary external websites / DNS rebinding!)
     let strict_cors = CorsLayer::new()
@@ -896,6 +937,8 @@ async fn main() {
         .route("/api/cache/:video_id", axum::routing::delete(api_delete_cache))
         .route("/api/img", get(api_img))
         .route("/api/stream/:video_id", get(api_stream))
+        .route("/api/stream-error/:video_id", get(api_stream_error))
+        .route("/api/ytdlp/update", post(api_ytdlp_update))
         .route("/api/lyrics", get(api_lyrics))
         .route("/api/taste/event", post(api_taste_event))
         .route("/api/recommendations", get(api_recommendations))
@@ -918,4 +961,18 @@ async fn main() {
         .await
         .expect("Failed to bind loopback port");
     axum::serve(listener, app).await.expect("Server error");
+}
+
+#[cfg(test)]
+mod main_tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_video_id_enforces_exact_11_char_youtube_ids() {
+        assert_eq!(sanitize_video_id("7u4g483WTzw"), "7u4g483WTzw");
+        assert_eq!(sanitize_video_id("  5e7e_KZINA4 "), "5e7e_KZINA4");
+        assert_eq!(sanitize_video_id("too_short"), "");
+        assert_eq!(sanitize_video_id("way_too_long_video_id_12345"), "");
+        assert_eq!(sanitize_video_id("bad/char123"), "");
+    }
 }

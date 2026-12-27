@@ -1,4 +1,4 @@
-name: Build AuraWave Android APK
+name: Build & Test AuraWave (Frontend + Android APK)
 
 on:
   push:
@@ -6,6 +6,9 @@ on:
       - main
     paths:
       - "android-app/**"
+      - "src/**"
+      - "tests/**"
+      - "package.json"
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
@@ -13,6 +16,26 @@ permissions:
   contents: write
 
 jobs:
+  verify-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install clean frontend dependencies
+        run: npm install --ignore-scripts
+
+      - name: Run TypeScript lint & queue/shuffle/navigation unit tests
+        run: |
+          npm run lint
+          npm run test:ui
+          npx vite build
+
   build-android-apk:
     runs-on: ubuntu-latest
     steps:
@@ -30,7 +53,7 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Run Android unit tests (Core, Lyrics, Filter, AES-256-GCM Vault)
+      - name: Run Android unit tests (Core, Lyrics, Filter, Verified Registry, Vault)
         working-directory: android-app
         run: gradle testDebugUnitTest --stacktrace
 
@@ -67,21 +90,26 @@ jobs:
           mkdir -p ../release
           cp app/build/outputs/apk/release/app-release.apk "../release/AuraWave-Android-v${VERSION}.apk"
           cp app/build/outputs/apk/release/app-release.apk "../release/AuraWave-MinimalGlass-Android.apk"
+          SHA256=$(sha256sum "../release/AuraWave-Android-v${VERSION}.apk" | awk '{print $1}')
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
           ls -lh ../release/
 
-      - name: Publish GitHub Release for In-App OTA Auto-Updater
+      - name: Publish GitHub Release with SHA-256 for Verified OTA Auto-Updater
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.build_apk.outputs.version }}
+          SHA256: ${{ steps.build_apk.outputs.sha256 }}
         run: |
           TAG="android-v${VERSION}"
           APK="release/AuraWave-Android-v${VERSION}.apk"
+          NOTES="Bản cập nhật AuraWave Android v${VERSION}: Hàng đợi Media3 chạy nền (Next/Prev trên màn hình khóa & xoay màn hình không mất nhạc), tự xoay vòng 4 Innertube client & tự retry khi lỗi mạng, Shuffle/Repeat, tích xanh nghệ sĩ chống nhạc AI, kiểm chứng SHA-256 khi cập nhật OTA. SHA256: ${SHA256}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --clobber
+            gh release edit "$TAG" --notes "$NOTES"
           else
             gh release create "$TAG" "$APK" \
               --title "AuraWave Android v${VERSION} (Liquid Glass)" \
-              --notes "Bản cập nhật AuraWave Android v${VERSION}: Apple Music Liquid Glass 120Hz, cử chỉ 3 nút/vuốt Back & chuyển bài, phát nhạc VISIONOS full bài, lưu/xóa Music/AuraWave và tự động cập nhật đè trực tiếp trên điện thoại."
+              --notes "$NOTES"
           fi
 
       - name: Upload AuraWave-MinimalGlass-Android.apk

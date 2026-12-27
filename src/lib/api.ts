@@ -190,3 +190,47 @@ export function sendTasteEvent(payload: {
     body: JSON.stringify(payload),
   }).catch(() => {});
 }
+
+/**
+ * Queries `/api/health` and `/api/stream-error/:videoId` to report the REAL cause
+ * of a playback failure instead of falsely guessing copyright/region blocks.
+ */
+export async function diagnoseStreamFailure(videoId: string, title: string): Promise<string> {
+  try {
+    const healthRes = await fetch(`${API_BASE}/api/health`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(1800),
+    });
+    if (!healthRes.ok) {
+      return `Audio Engine nội bộ phản hồi lỗi HTTP ${healthRes.status}. Xem chi tiết trong %APPDATA%\\AuraWave\\logs\\backend.log.`;
+    }
+  } catch {
+    return 'Mất kết nối tới AuraWave Rust Backend (127.0.0.1:47831). Hãy khởi động lại ứng dụng.';
+  }
+
+  try {
+    const errRes = await apiFetch(`/api/stream-error/${encodeURIComponent(videoId)}`);
+    if (errRes.ok) {
+      const data = await errRes.json();
+      const rawErr = typeof data?.error === 'string' ? data.error : '';
+      if (rawErr) {
+        if (rawErr.includes('403') || rawErr.includes('429')) {
+          return `YouTube từ chối luồng phát "${title}" (HTTP 403/429). Hệ thống đang xoay vòng client & cập nhật yt-dlp.`;
+        }
+        if (rawErr.includes('LOGIN_REQUIRED') || rawErr.includes('Sign in')) {
+          return `YouTube yêu cầu xác thực phiên cho "${title}" (LOGIN_REQUIRED).`;
+        }
+        if (rawErr.includes('UNPLAYABLE') || rawErr.includes('Video unavailable')) {
+          return `Bài hát "${title}" hiện không khả dụng từ nguồn YouTube (${rawErr.slice(0, 90)}).`;
+        }
+        if (rawErr.includes('network error') || rawErr.includes('timed out')) {
+          return `Lỗi kết nối mạng khi tải luồng nhạc "${title}". Kiểm tra mạng Internet của bạn.`;
+        }
+        return `Lỗi phát "${title}": ${rawErr.slice(0, 140)}`;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return `Không thể giải mã hoặc tải luồng âm thanh cho "${title}" (kiểm tra kết nối mạng hoặc thử lại).`;
+}

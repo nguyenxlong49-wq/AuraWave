@@ -42,6 +42,8 @@ fun AuraWaveHost(
             override fun seekTo(sec: Double) = controller.seekTo(sec)
             override fun skipNext() = controller.skipNext()
             override fun skipPrev() = controller.skipPrev()
+            override fun toggleShuffle() = controller.toggleShuffle()
+            override fun cycleRepeat() = controller.cycleRepeat()
             override fun search(query: String) { searchText = query }
             override fun downloadOffline(track: UiTrack) { resolve(track)?.let(controller::downloadOffline) }
             override fun deleteOffline(track: UiTrack) { resolve(track)?.let(controller::deleteOffline) }
@@ -66,6 +68,8 @@ fun AuraWaveHost(
             playing = playback.playing,
             positionSec = playback.positionSec,
             durationSec = playback.durationSec,
+            shuffle = playback.shuffle,
+            repeatMode = playback.repeatMode,
             lyrics = lyrics.map { dev.aurawave.ui.LyricLine(it.timeSec, it.text) },
             lyricsLoading = lyricsLoading,
             trendingVn = chart.map { it.toUi() },

@@ -7,17 +7,41 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+data class ResolvedAudioStream(
+    val url: String,
+    val userAgent: String,
+    val clientTag: String,
+    val resolvedAtMs: Long = System.currentTimeMillis()
+)
+
+private data class InnertubeClientSpec(
+    val tag: String,
+    val clientName: String,
+    val clientVersion: String,
+    val clientIdHeader: String,
+    val userAgent: String,
+    val needsVisitorData: Boolean,
+    val extraFields: Map<String, Any>
+)
 
 /**
- * Full on-device YouTube Music client for Android:
- * - Vietnam Top 20 chart with high-res artwork & duration (with V-Pop fallback)
- * - 1-character instant suggestions & original-only song search
- * - Live-verified VISIONOS 0.1 + fresh visitorData full-track audio resolver (HTTP 200/206 full file)
- * - Direct full-track download to phone storage (Music/AuraWave + offline_audio)
+ * Hardened on-device YouTube Music client for Android:
+ * - Dynamic WEB_REMIX version (live-extracted from music.youtube.com with date-derived fallback)
+ * - Rotating 4-client Innertube stream resolver (VISIONOS -> IOS -> ANDROID -> ANDROID_TESTSUITE)
+ *   with automatic 10-minute cooldown when a client hits HTTP 403/429 or LOGIN_REQUIRED
+ * - Shared thread-safe stream cache + honest per-video error diagnostics for PlaybackService
  */
 object YouTubeMusicClient {
     const val STREAM_USER_AGENT =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+
+    private const val STREAM_CACHE_TTL_MS = 35 * 60 * 1000L
+    private const val CLIENT_COOLDOWN_MS = 10 * 60 * 1000L
 
     @Volatile
     private var cachedVisitorData: String = ""
@@ -25,12 +49,118 @@ object YouTubeMusicClient {
     @Volatile
     private var cachedVisitorAt: Long = 0L
 
+    @Volatile
+    private var cachedWebRemixVersion: String = ""
+
+    @Volatile
+    private var cachedWebRemixAt: Long = 0L
+
+    private val streamCache = ConcurrentHashMap<String, ResolvedAudioStream>()
+    private val clientCooldownUntil = ConcurrentHashMap<String, Long>()
+    private val lastResolveErrors = ConcurrentHashMap<String, String>()
+
+    private val clientPool = listOf(
+        InnertubeClientSpec(
+            tag = "VISIONOS_0.1",
+            clientName = "VISIONOS",
+            clientVersion = "0.1",
+            clientIdHeader = "101",
+            userAgent = STREAM_USER_AGENT,
+            needsVisitorData = true,
+            extraFields = mapOf(
+                "osName" to "visionOS",
+                "osVersion" to "1.0",
+                "deviceMake" to "Apple",
+                "deviceModel" to "RealityDevice14,1"
+            )
+        ),
+        InnertubeClientSpec(
+            tag = "IOS_20.10.4",
+            clientName = "IOS",
+            clientVersion = "20.10.4",
+            clientIdHeader = "5",
+            userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            needsVisitorData = true,
+            extraFields = mapOf(
+                "deviceMake" to "Apple",
+                "deviceModel" to "iPhone16,2",
+                "osName" to "iPhone",
+                "osVersion" to "18.3.2.22D82"
+            )
+        ),
+        InnertubeClientSpec(
+            tag = "ANDROID_20.10.38",
+            clientName = "ANDROID",
+            clientVersion = "20.10.38",
+            clientIdHeader = "3",
+            userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+            needsVisitorData = false,
+            extraFields = mapOf(
+                "androidSdkVersion" to 34,
+                "osName" to "Android",
+                "osVersion" to "14"
+            )
+        ),
+        InnertubeClientSpec(
+            tag = "ANDROID_TESTSUITE_1.9",
+            clientName = "ANDROID_TESTSUITE",
+            clientVersion = "1.9",
+            clientIdHeader = "30",
+            userAgent = "com.google.android.youtube/1.9 (Linux; U; Android 14) gzip",
+            needsVisitorData = false,
+            extraFields = mapOf(
+                "androidSdkVersion" to 34,
+                "osName" to "Android",
+                "osVersion" to "14"
+            )
+        )
+    )
+
+    fun lastErrorFor(videoId: String): String? = lastResolveErrors[videoId]
+
+    /** Evicts cached URL and puts the client that served it on temporary cooldown so retry rotates to a fresh client! */
+    fun invalidateCachedStream(videoId: String, penalizeClient: Boolean = true) {
+        val prev = streamCache.remove(videoId)
+        if (penalizeClient && prev != null) {
+            clientCooldownUntil[prev.clientTag] = System.currentTimeMillis() + CLIENT_COOLDOWN_MS
+        }
+    }
+
+    private fun resolveWebRemixVersion(): String {
+        val now = System.currentTimeMillis()
+        if (cachedWebRemixVersion.isNotBlank() && now - cachedWebRemixAt < 12 * 60 * 60 * 1000L) {
+            return cachedWebRemixVersion
+        }
+        val live = runCatching {
+            val conn = URL("https://music.youtube.com/sw.js_data").openConnection() as HttpURLConnection
+            conn.connectTimeout = 4000
+            conn.readTimeout = 4000
+            conn.setRequestProperty("User-Agent", STREAM_USER_AGENT)
+            try {
+                if (conn.responseCode in 200..299) {
+                    val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    Regex("""1\.\d{8}\.\d{2}\.\d{2}""").find(text)?.value.orEmpty()
+                } else ""
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault("")
+
+        val chosen = live.ifBlank {
+            val datePart = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(now - 2 * 86_400_000L))
+            "1.$datePart.01.00"
+        }
+        cachedWebRemixVersion = chosen
+        cachedWebRemixAt = now
+        return chosen
+    }
+
     private fun postJson(
         endpoint: String,
         payload: JSONObject,
         userAgent: String = STREAM_USER_AGENT,
         extraHeaders: Map<String, String> = emptyMap()
-    ): JSONObject {
+    ): Pair<Int, JSONObject> {
         val conn = URL(endpoint).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.doOutput = true
@@ -41,9 +171,10 @@ object YouTubeMusicClient {
         extraHeaders.forEach { (k, v) -> if (v.isNotBlank()) conn.setRequestProperty(k, v) }
         return try {
             conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (body.isBlank()) JSONObject() else JSONObject(body)
+            code to (if (body.isBlank()) JSONObject() else runCatching { JSONObject(body) }.getOrDefault(JSONObject()))
         } finally {
             conn.disconnect()
         }
@@ -53,7 +184,7 @@ object YouTubeMusicClient {
         "client",
         JSONObject()
             .put("clientName", "WEB_REMIX")
-            .put("clientVersion", "1.20250212.01.00")
+            .put("clientVersion", resolveWebRemixVersion())
             .put("hl", "vi")
             .put("gl", "VN")
     )
@@ -80,10 +211,10 @@ object YouTubeMusicClient {
                         .put("gl", "VN")
                 )
             )
-            val resp = postJson(
+            val (_, resp) = postJson(
                 "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false",
                 payload,
-                "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L) gzip"
             )
             resp.optJSONObject("responseContext")?.optString("visitorData").orEmpty()
         }.getOrDefault("")
@@ -180,7 +311,7 @@ object YouTubeMusicClient {
                 .put("browseId", "FEmusic_charts")
                 .put("context", webRemixContext())
                 .put("formData", JSONObject().put("selectedValues", JSONArray().put("VN")))
-            val chart = postJson("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", chartPayload)
+            val (_, chart) = postJson("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", chartPayload)
             var playlistId: String? = null
             visit(chart) { obj ->
                 val item = obj.optJSONObject("musicTwoRowItemRenderer")
@@ -191,7 +322,7 @@ object YouTubeMusicClient {
             }
             val targetId = playlistId ?: return@runCatching emptyList()
             val listPayload = JSONObject().put("browseId", targetId).put("context", webRemixContext())
-            val listJson = postJson("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", listPayload)
+            val (_, listJson) = postJson("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", listPayload)
             val results = linkedMapOf<String, Track>()
             visit(listJson) { obj ->
                 if (results.size >= 20) return@visit
@@ -206,15 +337,11 @@ object YouTubeMusicClient {
 
     suspend fun suggestions(query: String): List<String> = suggestBundle(query).first
 
-    /**
-     * 1-character instant autocomplete returning BOTH clean keyword suggestions AND instant song cards
-     * directly from YouTube Music's get_search_suggestions endpoint (~120ms), excluding AI/cover/medley/remix.
-     */
     suspend fun suggestBundle(query: String): Pair<List<String>, List<Track>> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList<String>() to emptyList()
         runCatching {
             val payload = JSONObject().put("input", query).put("context", webRemixContext())
-            val json = postJson("https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false", payload)
+            val (_, json) = postJson("https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false", payload)
             val keywords = linkedSetOf<String>()
             val songs = linkedMapOf<String, Track>()
             visit(json) { obj ->
@@ -249,7 +376,7 @@ object YouTubeMusicClient {
                 .put("query", query)
                 .put("params", "EgWKAQIIAWoMEAMQBBAJEAoQBRAV")
                 .put("context", webRemixContext())
-            val json = postJson("https://music.youtube.com/youtubei/v1/search?prettyPrint=false", payload)
+            val (_, json) = postJson("https://music.youtube.com/youtubei/v1/search?prettyPrint=false", payload)
             val results = linkedMapOf<String, Track>()
             visit(json) { obj ->
                 if (results.size >= limit) return@visit
@@ -260,9 +387,6 @@ object YouTubeMusicClient {
         }.getOrDefault(emptyList())
     }
 
-    /**
-     * Fetches YouTube Music Collaborative Radio Mix (RDAMVM<seedVideoId>) for smart playlist generation.
-     */
     suspend fun fetchRadioMix(seedVideoId: String, limit: Int = 12): List<Track> = withContext(Dispatchers.IO) {
         if (seedVideoId.length != 11) return@withContext emptyList()
         runCatching {
@@ -271,7 +395,7 @@ object YouTubeMusicClient {
                 .put("playlistId", "RDAMVM$seedVideoId")
                 .put("isAudioOnly", true)
                 .put("context", webRemixContext())
-            val json = postJson(
+            val (_, json) = postJson(
                 "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
                 payload,
                 extraHeaders = mapOf(
@@ -317,81 +441,117 @@ object YouTubeMusicClient {
                     isVerified = VerifiedMusicRegistry.isVerified(artist, album)
                 )
             }
-            results.values.sortedByDescending { it.isVerified }
+            results.values.toList()
         }.getOrDefault(emptyList())
     }
 
-    /**
-     * Resolves a verified full-track audio URL using VISIONOS 0.1 + fresh visitorData
-     * (returns HTTP 200/206 for the entire file from byte 0 to EOF with zero 403 block),
-     * falling back to ANDROID / IOS if needed.
-     */
-    suspend fun resolveStreamUrl(videoId: String): String? = withContext(Dispatchers.IO) {
-        if (videoId.length != 11) return@withContext null
-        val visitorData = fetchFreshVisitorData()
+    private fun tryResolveWithClient(
+        videoId: String,
+        spec: InnertubeClientSpec,
+        visitorData: String
+    ): Result<ResolvedAudioStream> = runCatching {
+        val clientObj = JSONObject()
+            .put("clientName", spec.clientName)
+            .put("clientVersion", spec.clientVersion)
+            .put("hl", "en")
+            .put("gl", "VN")
+        spec.extraFields.forEach { (k, v) -> clientObj.put(k, v) }
+        if (spec.needsVisitorData && visitorData.isNotBlank()) {
+            clientObj.put("visitorData", visitorData)
+        }
+        val payload = JSONObject()
+            .put("videoId", videoId)
+            .put("contentCheckOk", true)
+            .put("racyCheckOk", true)
+            .put("context", JSONObject().put("client", clientObj))
 
-        // Primary: VISIONOS 0.1 (live-verified HTTP 200 full file + HTTP 206 Range across entire track)
-        val visionUrl = runCatching {
-            val clientObj = JSONObject()
-                .put("clientName", "VISIONOS")
-                .put("clientVersion", "0.1")
-                .put("osName", "visionOS")
-                .put("osVersion", "1.0")
-                .put("deviceMake", "Apple")
-                .put("deviceModel", "RealityDevice14,1")
-                .put("hl", "en")
-                .put("gl", "VN")
-            if (visitorData.isNotBlank()) clientObj.put("visitorData", visitorData)
-            val payload = JSONObject()
-                .put("videoId", videoId)
-                .put("contentCheckOk", true)
-                .put("racyCheckOk", true)
-                .put("context", JSONObject().put("client", clientObj))
-            val resp = postJson(
-                "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-                payload,
-                STREAM_USER_AGENT,
-                mapOf(
-                    "X-YouTube-Client-Name" to "101",
-                    "X-YouTube-Client-Version" to "0.1",
-                    "X-Goog-Visitor-Id" to visitorData,
-                    "Origin" to "https://www.youtube.com"
-                )
-            )
-            pickBestAudioUrl(resp)
-        }.getOrNull()
-        if (!visionUrl.isNullOrBlank()) return@withContext visionUrl
+        val headers = mutableMapOf(
+            "X-YouTube-Client-Name" to spec.clientIdHeader,
+            "X-YouTube-Client-Version" to spec.clientVersion,
+            "Origin" to "https://www.youtube.com"
+        )
+        if (spec.needsVisitorData && visitorData.isNotBlank()) {
+            headers["X-Goog-Visitor-Id"] = visitorData
+        }
 
-        // Fallback: IOS 20.10.4
-        runCatching {
-            val clientObj = JSONObject()
-                .put("clientName", "IOS")
-                .put("clientVersion", "20.10.4")
-                .put("deviceMake", "Apple")
-                .put("deviceModel", "iPhone16,2")
-                .put("osName", "iPhone")
-                .put("osVersion", "18.3.2.22D82")
-                .put("hl", "en")
-                .put("gl", "VN")
-            if (visitorData.isNotBlank()) clientObj.put("visitorData", visitorData)
-            val payload = JSONObject()
-                .put("videoId", videoId)
-                .put("contentCheckOk", true)
-                .put("racyCheckOk", true)
-                .put("context", JSONObject().put("client", clientObj))
-            val resp = postJson(
-                "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-                payload,
-                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-                mapOf(
-                    "X-YouTube-Client-Name" to "5",
-                    "X-YouTube-Client-Version" to "20.10.4",
-                    "X-Goog-Visitor-Id" to visitorData
-                )
-            )
-            pickBestAudioUrl(resp)
-        }.getOrNull()
+        val (httpCode, resp) = postJson(
+            "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            payload,
+            spec.userAgent,
+            headers
+        )
+        if (httpCode !in 200..299) {
+            if (httpCode == 403 || httpCode == 429) {
+                clientCooldownUntil[spec.tag] = System.currentTimeMillis() + CLIENT_COOLDOWN_MS
+            }
+            throw IllegalStateException("${spec.tag}: HTTP $httpCode")
+        }
+        val status = resp.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
+        if (status != "OK") {
+            val reason = resp.optJSONObject("playabilityStatus")?.optString("reason").orEmpty().ifBlank { status }
+            if (status == "LOGIN_REQUIRED") {
+                clientCooldownUntil[spec.tag] = System.currentTimeMillis() + CLIENT_COOLDOWN_MS
+            }
+            throw IllegalStateException("${spec.tag}: $status ($reason)")
+        }
+        val url = pickBestAudioUrl(resp)
+            ?: throw IllegalStateException("${spec.tag}: không có URL âm thanh trực tiếp")
+        ResolvedAudioStream(url = url, userAgent = spec.userAgent, clientTag = spec.tag)
     }
+
+    /**
+     * Thread-safe blocking stream resolver used by BOTH `PlaybackService` (`ResolvingDataSource`)
+     * on ExoPlayer's loader thread AND coroutines on `Dispatchers.IO`.
+     */
+    fun resolveStreamBlocking(videoId: String, forceRefresh: Boolean = false): ResolvedAudioStream? {
+        if (videoId.length != 11) return null
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            val cached = streamCache[videoId]
+            if (cached != null && now - cached.resolvedAtMs < STREAM_CACHE_TTL_MS) {
+                return cached
+            }
+        }
+
+        // Evict stale cache entries periodically
+        if (streamCache.size > 96) {
+            streamCache.entries.removeIf { now - it.value.resolvedAtMs >= STREAM_CACHE_TTL_MS }
+        }
+
+        val visitorData = fetchFreshVisitorData()
+        val errors = mutableListOf<String>()
+
+        // Pass 1: Clients NOT currently on cooldown
+        val activeClients = clientPool.filter { (clientCooldownUntil[it.tag] ?: 0L) <= now }
+        val orderedClients = if (activeClients.isNotEmpty()) {
+            activeClients + clientPool.filterNot { it in activeClients }
+        } else {
+            clientPool
+        }
+
+        for (spec in orderedClients) {
+            tryResolveWithClient(videoId, spec, visitorData)
+                .onSuccess { resolved ->
+                    lastResolveErrors.remove(videoId)
+                    streamCache[videoId] = resolved
+                    return resolved
+                }
+                .onFailure { err ->
+                    errors += (err.message ?: spec.tag)
+                }
+        }
+
+        if (errors.isNotEmpty()) {
+            lastResolveErrors[videoId] = errors.joinToString(" | ")
+        }
+        return null
+    }
+
+    suspend fun resolveStream(videoId: String, forceRefresh: Boolean = false): ResolvedAudioStream? =
+        withContext(Dispatchers.IO) { resolveStreamBlocking(videoId, forceRefresh) }
+
+    suspend fun resolveStreamUrl(videoId: String): String? =
+        resolveStream(videoId, forceRefresh = false)?.url
 
     private fun pickBestAudioUrl(resp: JSONObject): String? {
         val sd = resp.optJSONObject("streamingData") ?: return null
@@ -428,17 +588,22 @@ object YouTubeMusicClient {
     }
 
     suspend fun downloadAudioToFile(videoId: String, destFile: File): Boolean = withContext(Dispatchers.IO) {
-        val streamUrl = resolveStreamUrl(videoId) ?: return@withContext false
+        val resolved = resolveStream(videoId) ?: return@withContext false
         destFile.parentFile?.mkdirs()
         val part = File(destFile.parentFile, "${destFile.name}.part")
         runCatching {
-            val conn = URL(streamUrl).openConnection() as HttpURLConnection
+            val conn = URL(resolved.url).openConnection() as HttpURLConnection
             conn.connectTimeout = 12000
             conn.readTimeout = 30000
-            conn.setRequestProperty("User-Agent", STREAM_USER_AGENT)
+            conn.setRequestProperty("User-Agent", resolved.userAgent)
             conn.setRequestProperty("Origin", "https://www.youtube.com")
             try {
-                if (conn.responseCode !in 200..299) return@runCatching false
+                if (conn.responseCode !in 200..299) {
+                    if (conn.responseCode == 403 || conn.responseCode == 429) {
+                        invalidateCachedStream(videoId, penalizeClient = true)
+                    }
+                    return@runCatching false
+                }
                 conn.inputStream.use { input ->
                     part.outputStream().use { output ->
                         val buf = ByteArray(65536)
