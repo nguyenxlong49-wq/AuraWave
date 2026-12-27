@@ -1,219 +1,192 @@
 # AuraWave Design System & Figma MCP Integration Rules
 
-> **Target Figma File:** `https://www.figma.com/design/bQ449Gs3dHflIZRZ9qkeQP` (`AuraWave — Windows Music Player UI & Design System`)  
-> **Aesthetic Direction:** Dark Modern & Windows 11 Mica / Acrylic Glassmorphism (Obsidian surfaces + Emerald Neon `#10B981` + Electric Violet `#8B5CF6` ambient glow).
+> **Version:** v3.0 — Liquid Glass Minimal (unified cross-platform)
+> **Target Figma File:** `https://www.figma.com/design/bQ449Gs3dHflIZRZ9qkeQP` (`AuraWave — Windows Music Player UI & Design System`)
+> **Aesthetic Direction:** Liquid Glass Minimal (Apple Music / visionOS inspired) — matte obsidian surfaces, whisper frosted glass with luminous specular rims, soft mint-ice accent `#6EE7B7` used sparingly. No neon clutter, no harsh pure-black.
+> **Platforms:** Windows Desktop (Electron + React + CSS Modules) and Android (Jetpack Compose, `MinimalGlass` design system).
 
-This document provides comprehensive rules for AI agents and developers translating designs between Figma (via the Figma Model Context Protocol) and the **AuraWave** Windows Desktop Music Player codebase.
+**Source of truth:** the code — `src/styles/tokens.css` (Windows) and `android-app/designsystem/.../MinimalGlass.kt` (Android). This document mirrors them; if they disagree, fix this document (and the Figma variables) to match the code.
 
----
-
-## 1. Token Definitions
-
-### Where Tokens Are Defined
-All design tokens live in **`src/styles/tokens.css`** as native CSS Custom Properties on `:root` (default **Dark Mode**) with a `[data-theme='light']` override block.
-
-### Token Format & Two-Tier Architecture
-Tokens follow a strict **2-tier hierarchy** that mirrors Figma's local Variable Collections 1:1:
-
-1. **Tier 1 — Primitives (`--primitive-*` ↔ Figma Collection `Primitives`)**
-   Raw hex color values. Never reference `--primitive-*` directly inside feature or UI components.
-2. **Tier 2 — Semantic Tokens (`--color-*`, `--space-*`, `--radius-*` ↔ Figma Collections `Color` & `Spacing`)**
-   Purpose-driven aliases referencing primitives, plus glassmorphic alpha layers, typography scales, and layout metrics.
-
-```css
-/* src/styles/tokens.css */
-:root {
-  /* Tier 1: Primitives */
-  --primitive-obsidian-950: #07090E;
-  --primitive-obsidian-900: #0D111A;
-  --primitive-obsidian-850: #131926;
-  --primitive-obsidian-800: #1A2234;
-  --primitive-obsidian-700: #243049;
-  --primitive-emerald-500: #10B981;
-  --primitive-emerald-400: #34D399;
-  --primitive-violet-500: #8B5CF6;
-
-  /* Tier 2: Semantic Colors (Dark Mode Default) */
-  --color-bg-app: var(--primitive-obsidian-950);
-  --color-bg-sidebar: var(--primitive-obsidian-900);
-  --color-bg-canvas: var(--primitive-obsidian-850);
-  --color-bg-surface: var(--primitive-obsidian-800);
-  --color-bg-surface-hover: var(--primitive-obsidian-700);
-  --color-bg-glass: rgba(19, 25, 38, 0.74);
-  --color-bg-glass-player: rgba(13, 17, 26, 0.86);
-
-  --color-text-primary: var(--primitive-slate-50);      /* #F8FAFC */
-  --color-text-secondary: var(--primitive-slate-400);   /* #94A3B8 */
-  --color-text-muted: var(--primitive-slate-500);       /* #64748B */
-  --color-text-on-accent: var(--primitive-emerald-950); /* #052E16 */
-
-  --color-accent-primary: var(--primitive-emerald-500); /* #10B981 */
-  --color-accent-hover: var(--primitive-emerald-400);   /* #34D399 */
-
-  /* Spacing & Corner Radii */
-  --space-xs: 4px;   --space-sm: 8px;   --space-md: 12px;
-  --space-lg: 16px;  --space-xl: 24px;  --space-2xl: 32px;
-  --radius-sm: 6px;  --radius-md: 10px; --radius-lg: 14px;
-  --radius-xl: 20px; --radius-full: 9999px;
-}
-```
-
-### Figma ↔ CSS Token Mapping Rules
-- **Naming translation:** Figma slash-separated variable names map directly to hyphenated CSS variables:
-  - `color/bg/app` ↔ `var(--color-bg-app)`
-  - `color/bg/surface` ↔ `var(--color-bg-surface)`
-  - `color/accent/primary` ↔ `var(--color-accent-primary)`
-  - `spacing/md` ↔ `var(--space-md)`
-  - `radius/lg` ↔ `var(--radius-lg)`
-- **Figma WEB Code Syntax:** Every Figma variable must set `setVariableCodeSyntax('WEB', 'var(--...)')` so Figma Dev Mode and `get_design_context` output exact CSS variable references instead of raw hex codes.
-- **No external token build step:** Native CSS Custom Properties are consumed directly by Vite and Chromium/Electron without Style Dictionary compilation overhead.
+> ⚠️ **Known drift (pending sync):** `AGENTS.md` §2, `.agents/rules/minimal-glass-design.md`, and `CLAUDE.md` still describe the older v2.3 contract (`#0A0B0E` canvas, whisper `0.045`, border `0.085`). Those files are Antigravity-owned per `AGENTS.md`; update them in a coordinated pass. Until then, treat the canonical palette below as authoritative.
 
 ---
 
-## 2. Component Library
+## 1. Canonical Brand Palette (shared by both platforms)
 
-### Where Components Are Defined
-Components are split into two layers under `src/components/`:
+| Role | Value | Windows CSS token | Android Kotlin token | Figma variable |
+|---|---|---|---|---|
+| App background (deep obsidian) | `#090A0D` | `--color-bg-app` / `--color-minimal-bg-deep` | `MinimalGlassTokens.BgDeep` | `color/bg/app` |
+| Canvas / panel | `#0D0F14` | `--color-bg-canvas` | — (uses BgDeep) | `color/bg/canvas` |
+| Elevated solid surface | `#171A22` | `--color-bg-elevated` | — | `color/bg/elevated` |
+| Pearl (primary text / light surface) | `#F5F7FA` | `--color-text-primary` / `--surface-pearl` | `MinimalGlassTokens.Pearl` | `color/text/primary` |
+| Secondary text | `#9AA1AD` | `--color-text-secondary` | `Slate` (white 69% — platform-tuned) | `color/text/secondary` |
+| Muted text | `#626976` | `--color-text-muted` | `Muted` (white 42% — platform-tuned) | `color/text/muted` |
+| **Primary accent (mint-ice)** | `#6EE7B7` | `--color-accent-primary` | `MinimalGlassTokens.Mint` | `color/accent/primary` |
+| Accent hover | `#93F0CA` | `--color-accent-hover` | — | `color/accent/hover` |
+| Accent press | `#4DB68D` | `--color-accent-press` | — | `color/accent/press` |
+| Accent subtle fill | `rgba(110,231,183,0.1)` | `--color-accent-subtle` | — | `color/accent/subtle` |
+| **Like / heart (semantic coral)** | `#FF375F` | `--color-like` | `MinimalGlassTokens.Coral` | `color/like` |
+| Danger | `#F3727F` | `--color-danger` | — | `color/danger` |
+| Warning | `#FFA42B` | `--color-warning` | — | `color/warning` |
+| Text on accent | `#090A0D` | `--color-text-on-accent` | `BgDeep` | `color/text/on-accent` |
 
-1. **Atomic Design System Primitives (`src/components/ui/`)**
-   - `src/components/ui/Button.tsx` (+ `Button.module.css`) — Pill buttons & icon buttons (`variant`: `'primary' | 'secondary' | 'ghost' | 'activeAccent'`; `size`: `'sm' | 'md' | 'lg' | 'iconSm' | 'iconMd' | 'iconLg'`).
-   - `src/components/ui/Badge.tsx` (+ `Badge.module.css`) — Status & audio quality pills (`variant`: `'emerald' | 'violet' | 'neutral'`).
-   - `src/components/ui/NavItem.tsx` (+ `NavItem.module.css`) — Sidebar navigation item with active left neon bar indicator and optional counter pill.
-   - `src/components/ui/SearchInput.tsx` (+ `SearchInput.module.css`) — Pill search bar with `Ctrl+K` global shortcut, loading spinner, and clear button.
+**Accent role contract:**
+- **Mint `#6EE7B7` is the single primary accent on BOTH platforms** — active indicators, "Hợp gu" / smart tags, "Offline · 0ms", "AES-256 Vault" badges, play CTAs, progress fill.
+- **Coral `#FF375F` is semantic only** — liked/heart state and destructive-warm actions.
+- `--color-accent-violet` (`#8B5CF6`) is a legacy v2.x ambient leftover. **Deprecated for new UI**; do not introduce new usages.
+- **Migration pending (Android):** `AuraWaveScreen.kt` still uses `T.Coral` as a brand accent in several places (logo wordmark, active tab tint, active track title, progress scrubber gradient, EQ bars, update CTA). These should migrate to `T.Mint` in the next UI pass, keeping `T.Coral` only for heart/like and destructive hints. `AuraWaveTheme` already declares `primary = Mint`, `secondary = Coral`.
 
-2. **Domain Music Player Composites (`src/components/player/`)**
-   - `src/components/player/TitleBar.tsx` — Frameless Windows 11 custom titlebar (`-webkit-app-region: drag`) with engine status badge and native Minimize/Maximize/Close IPC controls.
-   - `src/components/player/Sidebar.tsx` (+ `Sidebar.module.css`) — Left navigation rail, library counters, quick radio vibe triggers, and Smart Local Cache card.
-   - `src/components/player/TrackCard.tsx` (+ `TrackCard.module.css`) — 1:1 album card with duration pill overlay and floating emerald Play FAB.
-   - `src/components/player/TrackRow.tsx` (+ `TrackRow.module.css`) — 6-column playlist/search row with animated 3-bar equalizer (`aw-eq`), artwork thumbnail, metadata, cache badge, heart button, and monospace duration.
-   - `src/components/player/LyricsPanel.tsx` (+ `LyricsPanel.module.css`) — Glassmorphic right drawer switching between real-time synced Karaoke lyrics (LRCLIB) and Play Queue.
-   - `src/components/player/PlayerBar.tsx` (+ `PlayerBar.module.css`) — Floating/docked bottom glass player bar (`88px` height, `20px` radius) with transport controls, full-track range scrubber, `OPUS 160k • FULL` badge, lyrics toggle, and volume slider.
+## 2. Glass System (platform-tuned, intentionally different)
 
-### Component Architecture Pattern
-Every component uses **typed React functional components** (`React.FC<Props>`) paired with a co-located **CSS Module**:
+The *look* is unified; the *rendering technique* differs per platform for performance:
 
-```tsx
-// src/components/ui/Button.tsx
-import React from 'react';
-import styles from './Button.module.css';
-
-export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'ghost' | 'activeAccent';
-  size?: 'sm' | 'md' | 'lg' | 'iconSm' | 'iconMd' | 'iconLg';
-  children: React.ReactNode;
-}
-
-export const Button: React.FC<ButtonProps> = ({
-  variant = 'primary',
-  size = 'md',
-  className = '',
-  children,
-  ...rest
-}) => (
-  <button
-    className={`${styles.btn} ${styles[variant]} ${styles[size]} ${className}`.trim()}
-    {...rest}
-  >
-    {children}
-  </button>
-);
-```
-
----
-
-## 3. Frameworks & Libraries
-
-| Layer | Technology | Version & Role |
+| Glass level | Windows (real `backdrop-filter` blur → lower fills) | Android (gradient sheen + rim, **no per-item blur** → higher fills) |
 |---|---|---|
-| Desktop Runtime | **Electron** | `^34.2.0` — Frameless Windows 11 desktop shell (`electron/main.cjs`, `electron/preload.cjs`) |
-| UI Framework | **React + TypeScript** | `react ^19.0.0`, `typescript ^5.7.3` |
-| Styling | **CSS Modules + CSS Variables** | Scoped `*.module.css` + `src/styles/tokens.css` & `src/styles/global.css` |
-| Icons | **Lucide React** | `lucide-react ^0.475.0` (24px grid, 2px rounded stroke) |
-| Frontend Bundler | **Vite** | `vite ^6.1.0` with `@vitejs/plugin-react` (`base: './'` for Electron `file://` loads) |
-| Embedded Audio Engine | **Express + youtubei.js + yt-dlp** | `server/index.ts` bundled via `esbuild` to `electron/audio-server.cjs` on `127.0.0.1:47831` |
+| Whisper | `--color-glass-whisper: rgba(255,255,255,0.04)` | `Whisper: white 6%` |
+| Elevated | `--color-glass-elevated: rgba(255,255,255,0.075)` | `Elevated: white 12%` |
+| Active | `--color-glass-active: rgba(255,255,255,0.13)` | `Active: white 20%` |
+| Hairline border | `--border-glass: 1px solid rgba(255,255,255,0.08)` | `Border: white 13%` |
+| Specular rim highlight | `--color-glass-specular: rgba(255,255,255,0.28)` | `Specular: white 28%` |
+| Floating dock fill | `--color-bg-dock: rgba(16,18,28,0.68)` | `Dock: #10121C @ 68%` |
+| Blur | `--blur-whisper: blur(24px) saturate(140%)`, `--blur-dock: blur(30px) saturate(150%)` | none inside lists (120Hz scroll guard) |
 
----
+**Rules:**
+- Windows glass surfaces combine translucent fill + `backdrop-filter` + `--border-glass` hairline.
+- Android `GlassSurface` fakes frost with a diagonal white sheen gradient (`0.14 → 0.05 → 0.085`, active `0.24 → 0.10 → 0.16`) plus a luminous rim gradient border (`0.28 → 0.08 → 0.18`, active top `0.42`). `LiquidDockSurface` uses the Dock fill + vertical sheen + rim. **Never add per-item `RenderEffect` blur inside `LazyColumn`.**
+- The specular/rim highlight is the signature of the Liquid Glass direction — new elevated surfaces should carry it on both platforms.
 
-## 4. Asset Management
+## 3. Token Architecture
 
-- **Album Artwork:** High-resolution square (`512x512`) thumbnails fetched dynamically from YouTube Music (`w512-h512`) with `loading="lazy"` and `object-fit: cover` inside `aspect-ratio: 1 / 1` containers (`--color-bg-sidebar` fallback background prevents layout shift).
-- **Audio Stream & Local Offline Cache:** Full-length audio streams (`audio/mp4` or `audio/webm`) are proxied with HTTP `206 Partial Content` Range support via `/api/stream/:videoId` and cached automatically to `cache/audio/<videoId>.m4a` with metadata indexed in `cache/index.json` (excluded from UI bundle).
-- **Electron Asset Paths:** Vite is configured with `base: './'` in `vite.config.ts` so all compiled CSS/JS assets resolve cleanly under both `http://127.0.0.1:5173` (dev) and `file://.../dist/index.html` (packaged Windows app).
+### Windows — `src/styles/tokens.css`
+- Native CSS Custom Properties on `:root`. **Dark mode only** (`index.html` ships `data-theme="dark"`; there is currently **no** `[data-theme='light']` block — do not reference one).
+- Two tiers: raw values grouped by purpose (surfaces / glass / text / accent / borders), then spacing, radii, typography, effects, layout metrics. Components must consume tokens, never raw hex (exception in §8).
+- Key layout metrics: `--titlebar-height: 62px`, `--library-width: 292px`, `--right-panel-width: 336px`, `--playerbar-height: 78px`.
+- Dynamic artwork color: `--dyn-rgb` (updated at runtime by `useDominantColor`).
 
----
+### Android — `MinimalGlass.kt` (`dev.aurawave.designsystem`)
+- `MinimalGlassTokens` object holds the canonical palette (§1) + platform-tuned glass alphas (§2).
+- `AuraWaveTheme` wraps Material3 `darkColorScheme` (`primary = Mint`, `secondary = Coral`, `background/surface = BgDeep`, `onBackground/onSurface = Pearl`).
+- Keep `MinimalGlassTokens` ↔ `tokens.css` values in sync per the mapping table in §1.
 
-## 5. Icon System
+### Figma ↔ code mapping
+- Figma slash names ↔ CSS hyphen names: `color/bg/app` ↔ `var(--color-bg-app)`, `spacing/md` ↔ `var(--space-md)`, `radius/lg` ↔ `var(--radius-lg)`.
+- Every Figma variable sets `setVariableCodeSyntax('WEB', 'var(--...)')` so Dev Mode emits exact CSS references.
+- For Android frames, annotate the Kotlin equivalent (`MinimalGlassTokens.*`) in the variable description.
+- No token build step: CSS variables are consumed directly by Vite/Chromium; Kotlin constants are compiled directly.
 
-- **Library:** `lucide-react` (`import { Play, Pause, Heart, Mic2, Search } from 'lucide-react'`).
-- **Sizing Convention:**
-  - `11px–13px`: Inline badge icons (`<Sparkles size={11} />`, `<Mic2 size={13} />`)
-  - `15px–17px`: Transport secondary icons, window controls, table hover actions
-  - `18px–20px`: Primary sidebar navigation icons and main Play/Pause CTA
-- **Active Fill Rule:** Transport `Play`, `Pause`, `SkipBack`, `SkipForward`, and liked `Heart` icons set `fill="currentColor"` when active; utility icons remain stroke-only (`2px` stroke width).
-- **Figma MCP Rule:** When pushing icons to Figma with `use_figma`, **never** draw icons out of rotated rectangles/lines. Always import exact Lucide `<svg width="24" height="24" viewBox="0 0 24 24" ...>` vectors via `figma.createNodeFromSvg(svgString)` with explicit hex colors instead of `currentColor`.
+## 4. Component Library
 
----
+### Windows — `src/components/`
+**Atomic primitives (`ui/`):**
+- `Button.tsx` — pill/icon buttons (`variant: 'primary' | 'secondary' | 'ghost' | 'activeAccent'`, `size: 'sm' | 'md' | 'lg' | 'iconSm' | 'iconMd' | 'iconLg'`).
+- `Badge.tsx` — status/audio-quality pills (`variant: 'emerald' | 'violet' | 'neutral'`).
+- `NavItem.tsx` — sidebar item with active indicator + counter pill.
+- `SearchInput.tsx` — pill search with `Ctrl+K`, spinner, clear button.
+- `CoverTile.tsx` — gradient collection artwork tile.
 
-## 6. Styling Approach
+**Domain composites (`player/`):**
+- `TitleBar.tsx` — frameless custom titlebar (`-webkit-app-region: drag`), engine status badge, native window controls via IPC.
+- `Sidebar.tsx` — navigation rail, library counters, cache card.
+- `TrackCard.tsx` — 1:1 album card, duration pill, floating Play FAB.
+- `TrackRow.tsx` — playlist/search row with 3-bar equalizer (`aw-eq`), cache badge, heart, monospace duration.
+- `LyricsPanel.tsx` — right glass drawer: synced karaoke lyrics (LRCLIB) ↔ Play Queue.
+- `ImmersiveLyrics.tsx` — full-screen karaoke mode.
+- `LaunchIntro.tsx` — app launch choreography (Antigravity-owned).
+- `PlayerBar.tsx` — bottom glass player bar (`--playerbar-height: 78px`): transport, full-track scrubber, quality badge, lyrics toggle, volume.
 
-- **Methodology:** **CSS Modules** (`ComponentName.module.css`) for component encapsulation + **Global Design Tokens** (`src/styles/tokens.css`) + **App Shell Layout Utilities** (`src/styles/global.css`).
-- **Typography:**
-  - Primary UI Font: `Inter` (`400 Regular`, `500 Medium`, `600 Semi Bold`, `700 Bold`), falling back to Windows 11 `'Segoe UI Variable'`.
-  - Numeric/Timestamps/Shortcuts: Monospace (`--font-mono`: `'JetBrains Mono', 'Cascadia Code', Consolas, monospace`) used strictly on track durations, timeline counters, and `Ctrl+K` keycaps to prevent horizontal jitter during playback.
-- **Glassmorphism & Elevation Rules:**
-  - Glass surfaces (`LyricsPanel`, `PlayerBar`, sticky `topBar`) combine translucent fills (`--color-bg-glass` / `--color-bg-glass-player`), `backdrop-filter: var(--blur-glass)` (`blur(22px) saturate(160%)`), and a `1px solid var(--color-border-subtle)` hairline border.
-  - Primary interactive CTAs (`Button.primary`, `PlayerBar.playMainBtn`, `TrackCard.playFab`) use `--color-accent-primary` (`#10B981`) paired with `--color-text-on-accent` (`#052E16`) for WCAG AA contrast and `--shadow-glow-emerald`.
-- **Responsive Desktop Grid (`src/styles/global.css`):**
-  - Default 3-pane desktop layout (`> 1120px`): `grid-template-columns: 248px 1fr 332px` (`Sidebar` | `MainCanvas` | `LyricsPanel`), plus fixed `40px` `TitleBar` top and `88px` `PlayerBar` bottom.
-  - Compact window (`<= 1120px` or when Lyrics drawer is toggled off): collapses cleanly to 2-pane `248px 1fr`.
+Pattern: typed `React.FC<Props>` + co-located CSS Module. Reuse `ui/` primitives before creating new interactive elements.
 
----
+### Android — `android-app/`
+- `designsystem/MinimalGlass.kt`: `AuraWaveTheme`, `MinimalGlassTokens`, `Modifier.liquidClickable` (GPU spring press), `GlassSurface`, `LiquidDockSurface`, `LiveEqualizerBars`.
+- `ui/AuraWaveScreen.kt`: all screens (Home/chart, search, library, player, settings) composed from the design system.
+- `app/`: `MainActivity`, `DeviceController`, `PlaybackService` (Media3 `MediaSessionService`), `AppUpdater` (GitHub Releases OTA).
 
-## 7. Project Structure
+## 5. Frameworks & Runtime
+
+| Layer | Technology | Role |
+|---|---|---|
+| Desktop shell | Electron `^34.2.0` | Frameless Win11 window (`electron/main.cjs`), hardened session, single embedded backend |
+| UI | React `^19` + TypeScript `^5.7` | 3-pane desktop layout, HTML5 `<audio>` controller |
+| Styling | CSS Modules + `tokens.css` / `global.css` | Scoped styles + global tokens/utilities |
+| Icons | `lucide-react ^0.475` | 24px grid, 2px rounded stroke |
+| Bundler | Vite `^6` (`base: './'`) | Dev server + `file://`-safe packaged assets |
+| **Audio engine** | **Rust (axum) on `127.0.0.1:47831`** | Innertube resolve + yt-dlp cache + LRCLIB lyrics + encrypted vault; constant-time `X-AuraWave-Token` (`?awt=` for `<audio>`/`<img>`) |
+| Android | Kotlin + Jetpack Compose + Material3 + Media3 | On-device Innertube client, ExoPlayer background playback, AndroidKeyStore vault |
+
+> The old Express + `youtubei.js` Node engine (`server/index.ts`, `electron/audio-server.cjs`) is **gone** — replaced by `rust-backend/`. Ignore any legacy references.
+
+## 6. Layout & Responsive Behavior (Windows)
+
+- 3-pane grid: `var(--library-width) minmax(0,1fr) var(--right-panel-width)` (292px | canvas | 336px), `8px` gaps/padding, fixed `62px` titlebar top and `78px` player bar bottom.
+- Right panel toggled off → 2-pane.
+- `@media (max-width: 1180px)` → sidebar collapses to an `84px` icon rail.
+- Electron frameless: anything interactive inside `.aw-titlebar` must carry `-webkit-app-region: no-drag`.
+
+## 7. Typography, Icons & Motion
+
+**Typography**
+- UI: `Inter` (400/500/600/700, loaded in `index.html` from Google Fonts) → `'Segoe UI Variable'` fallback.
+- Numeric/timestamps/keycaps: `--font-mono` (`'Cascadia Code', 'JetBrains Mono', Consolas`) — prevents jitter during playback.
+- Scale: `--text-xs: 11px` … `--text-hero: 76px`. The display sizes (`--text-xl/2xl/hero`) are reserved for hero/immersive moments.
+
+**Icons**
+- Lucide only. Sizes: 11–13px inline badges, 15–17px transport/window controls, 18–20px nav + primary CTA.
+- Active transport/heart icons use `fill="currentColor"`; utility icons stay stroke-only.
+- Figma MCP: import exact Lucide SVG via `figma.createNodeFromSvg(svgString)` with explicit hex — never redraw icons from shapes, never `currentColor`.
+
+**Motion**
+- Windows: `--ease-out: cubic-bezier(0.22, 1, 0.36, 1)`; view enter `aw-fade-up 0.35s`; skeleton shimmer `1.4s`; EQ bounce `0.9s`. Honor `prefers-reduced-motion`.
+- Android: `liquidClickable` spring press (scale `0.965`, damping `0.65`, stiffness `520`) via `graphicsLayer` only; honor `ValueAnimator.areAnimatorsEnabled()`.
+- Keep animations GPU-friendly (transform/opacity), no layout-pass animation in lists.
+
+## 8. Color Usage Rules
+
+1. **Theme colors must come from tokens** — never hardcode hex when a `--color-*` / `--space-*` / `--radius-*` token exists (applies to CSS Modules, inline styles, and Compose).
+2. **Content identity colors are data, not theme:** the per-collection gradients in `App.tsx` (`COLLECTIONS`, `BROWSE_CATEGORIES`) are playlist identity artwork colors (Spotify-style). They live once in those constants and are consumed via `hexToRgbTuple`. Do not scatter new raw hex elsewhere; do not convert content identities into theme tokens.
+3. Glass surfaces follow §2; primary CTAs use `--color-accent-primary` + `--color-text-on-accent` (WCAG AA).
+4. Liked/heart state uses `--color-like` / `T.Coral` on both platforms.
+
+## 9. Product UI Invariants (from AGENTS.md — do not regress)
+
+- **No manual lyric offset buttons** (`-0.5s / 0.0s / +0.5s` stay permanently removed).
+- Karaoke **"Thu nhỏ"** button stays frosted/faded (`opacity: 0.34`, `blur(26–28px)`, brightens on hover/press).
+- **1-character instant search** with original-only filtering (no AI covers / long medleys).
+- Full-track playback only — never 30-second preview URLs; preserve offline `0ms` cache and "Đài Phát Hợp Gu" auto-radio.
+
+## 10. Next-Phase Backlog (Liquid Glass Minimal roadmap — NOT yet implemented)
+
+1. **Android accent migration:** move brand-accent usages of `T.Coral` → `T.Mint` (see §1); keep Coral for heart/destructive.
+2. **Real audio visualizer** replacing the decorative 3-bar EQ (Web Audio `AnalyserNode` on Windows; Android `Visualizer`/audio processor).
+3. **True Windows 11 Mica/Acrylic** via Electron `backgroundMaterial` behind the CSS glass.
+4. **Specular rim pass on Windows** using the new `--color-glass-specular` / `--color-bg-dock` tokens (PlayerBar, LyricsPanel, LaunchIntro dock).
+5. Display typography + motion system (spring tokens, view transitions), subtle grain overlay — only after the foundation above lands.
+6. Sync `AGENTS.md` §2 / `.agents/rules/minimal-glass-design.md` / `CLAUDE.md` to this v3.0 contract (Antigravity-owned).
+
+## 11. Project Structure (actual)
 
 ```text
-aurawave-music/
-├── CLAUDE.md                        # AI & Figma MCP Design System Rules entry point
-├── DESIGN_SYSTEM_RULES.md           # Full Design System specification & Figma mapping
-├── Start-AuraWave.bat               # One-click Windows launcher
-├── index.html                       # Root HTML (loads Inter font & data-theme="dark")
-├── package.json                     # Scripts & dependencies
-├── tsconfig.json                    # TypeScript bundler configuration
-├── vite.config.ts                   # Vite config + /api proxy to 127.0.0.1:47831
-├── electron/
-│   ├── main.cjs                     # Frameless Windows 11 BrowserWindow + embedded server boot
-│   ├── preload.cjs                  # ContextBridge IPC for window controls
-│   └── audio-server.cjs             # Bundled CJS audio server (generated by npm run build)
-├── server/
-│   ├── index.ts                     # Full-Track Audio Engine (YouTube Music + yt-dlp + LRCLIB)
-│   └── bin/                         # Auto-managed yt-dlp.exe binary
-└── src/
-    ├── main.tsx                     # React 19 entry point
-    ├── App.tsx                      # Main 3-pane desktop layout & HTML5 <audio> controller
-    ├── App.module.css               # Canvas, Hero banner, Card grid & Track table layout
-    ├── vite-env.d.ts                # Vite & CSS Modules TypeScript declarations
-    ├── styles/
-    │   ├── tokens.css               # Primitives & Semantic Design Tokens (Dark/Light)
-    │   └── global.css               # Reset, Windows 11 scrollbars, Mica backdrop, EQ animation
-    ├── types/
-    │   └── music.ts                 # Track, LyricLine, LyricsResponse & IPC types
-    └── components/
-        ├── ui/                      # Reusable atomic Design System primitives
-        │   ├── Badge.tsx / Badge.module.css
-        │   ├── Button.tsx / Button.module.css
-        │   ├── NavItem.tsx / NavItem.module.css
-        │   └── SearchInput.tsx / SearchInput.module.css
-        └── player/                  # Music Player domain composites
-            ├── LyricsPanel.tsx / LyricsPanel.module.css
-            ├── PlayerBar.tsx / PlayerBar.module.css
-            ├── Sidebar.tsx / Sidebar.module.css
-            ├── TitleBar.tsx
-            ├── TrackCard.tsx / TrackCard.module.css
-            └── TrackRow.tsx / TrackRow.module.css
+AuraWave/
+├── CLAUDE.md / AGENTS.md / AGENT_TASK_BOARD.md   # Multi-agent rules (see drift note above)
+├── DESIGN_SYSTEM_RULES.md                       # This document
+├── .agents/                                     # Workspace rules & skills (Antigravity-owned)
+├── index.html                                   # CSP, Inter font, data-theme="dark"
+├── package.json / vite.config.ts / tsconfig.json
+├── electron/                                    # main.cjs, preload.cjs, icon.ico, bundled binaries
+├── rust-backend/                                # Rust axum audio engine + encrypted vault (port 47831)
+├── scripts/                                     # build-protected-asar, install-windows-app, build-android-apk
+├── src/
+│   ├── main.tsx / App.tsx / App.module.css
+│   ├── styles/                                  # tokens.css (v3.0) + global.css
+│   ├── types/music.ts
+│   ├── lib/api.ts                               # API client, session token, stream/prewarm helpers
+│   ├── hooks/useDominantColor.ts
+│   └── components/
+│       ├── ui/                                  # Button, Badge, NavItem, SearchInput, CoverTile
+│       └── player/                              # TitleBar, Sidebar, TrackCard, TrackRow,
+│                                                # LyricsPanel, ImmersiveLyrics, LaunchIntro, PlayerBar
+└── android-app/
+    ├── app/                                     # MainActivity, DeviceController, PlaybackService, AppUpdater
+    ├── core/                                    # Innertube client, lyrics, vault, classifiers (+ unit tests)
+    ├── designsystem/                            # MinimalGlass.kt (canonical Android tokens)
+    └── ui/                                      # AuraWaveScreen.kt (Compose screens)
 ```
-
-### Rules When Implementing Figma Designs into This Codebase
-1. **Always consume tokens from `src/styles/tokens.css`** — never hardcode hex colors or raw pixel radii when a `--color-*`, `--space-*`, or `--radius-*` token exists.
-2. **Reuse `src/components/ui/` primitives** (`Button`, `Badge`, `NavItem`, `SearchInput`) before creating new interactive elements.
-3. **Keep Electron frameless drag regions intact** — any interactive element placed inside `.aw-titlebar` must carry `.aw-titlebar__no-drag` (`-webkit-app-region: no-drag`).
-4. **Preserve full-track playback & MediaSession hooks** — never replace `/api/stream/:videoId` with 30-second preview URLs.

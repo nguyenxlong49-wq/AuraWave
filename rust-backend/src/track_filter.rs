@@ -127,15 +127,45 @@ fn has_bracketed_ai_tag(raw: &str) -> bool {
                 .split(*close)
                 .next()
                 .map(|inside| {
-                    let inside = inside.trim();
-                    inside == "ai"
-                        || inside.starts_with("ai ")
-                        || inside.ends_with(" ai")
-                        || inside.contains(" ai ")
+                    // Strip dots before folding so "[A.I.]" / "(A.I)" fold to "ai",
+                    // and folding absorbs emoji/symbols ("(AI✓)" -> "ai").
+                    let folded = fold_words(&inside.replace('.', "")).join(" ");
+                    folded == "ai"
+                        || folded.starts_with("ai ")
+                        || folded.ends_with(" ai")
+                        || folded.contains(" ai ")
                 })
                 .unwrap_or(false)
         })
     })
+}
+
+/// Detects dotted "A.I." / "A.I" tags in raw text. Accent folding splits them
+/// into the words "a i", which no phrase list can match, so check the raw form.
+fn has_dotted_ai_tag(raw: &str) -> bool {
+    let lower = raw.to_lowercase();
+    let chars: Vec<char> = lower.chars().collect();
+    for i in 0..chars.len() {
+        if chars[i] != 'a' || chars.get(i + 1) != Some(&'.') {
+            continue;
+        }
+        if i > 0 && chars[i - 1].is_ascii_alphanumeric() {
+            continue;
+        }
+        let mut j = i + 2;
+        while j < chars.len() && chars[j].is_whitespace() {
+            j += 1;
+        }
+        if chars.get(j) == Some(&'i') {
+            match chars.get(j + 1) {
+                None => return true,
+                Some('.') => return true,
+                Some(c) if !c.is_ascii_alphanumeric() => return true,
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 fn has_ai_near_generation_word(words: &[String]) -> bool {
@@ -226,8 +256,73 @@ const AI_GENERIC_PHRASES: &[&str] = &[
     "deepfake",
     "do ai tao",
     "ai sang tac",
+    "sang tac boi ai",
     "bot hat",
     "robot hat",
+    // Synced with Android TrackClassifier.aiPhrases
+    "elevenlabs",
+    "kits ai",
+    "weights gg",
+    "covers ai",
+    "musicfy",
+    "lalals",
+    "boomy",
+    "aiva",
+    "soundraw",
+    "mubert",
+    "beatoven",
+    "chatgpt",
+    "openai",
+    "ai channel",
+    "ai tracks",
+    "ai playlist",
+    "nghe si ai",
+    "phien ban ai",
+    "nhac che ai",
+    // Newer generation tools & voice-model ecosystems
+    "stable audio",
+    "musicgen",
+    "music gen",
+    "audiocraft",
+    "audio craft",
+    "soundful",
+    "voicify",
+    "jammable",
+    "voicemod",
+    "voice mod",
+    "ace studio",
+    "synthesizer v",
+    "synth v",
+    "diffsinger",
+    "diff singer",
+    "voice conversion",
+    "voice model",
+    "rvc model",
+    "sovits model",
+    "ai vocals",
+    "ai produced",
+    "produced by ai",
+    "ai production",
+    "composed by ai",
+    "ai composition",
+    "lyrics by ai",
+    "ai lyrics",
+    "written by ai",
+    "ai songwriter",
+    "generated with ai",
+    "created with ai",
+    "made using ai",
+    "powered by ai",
+    "ai mv",
+    "giong ca ai",
+    "ca khuc ai",
+    "hat lai bang ai",
+    "ai hat lai",
+    "viet bang ai",
+    "lam bang ai",
+    "nhac lam bang ai",
+    "ai lam nhac",
+    "cong nghe ai",
 ];
 
 const MEDLEY_PHRASES: &[&str] = &[
@@ -285,6 +380,14 @@ const REMIX_PHRASES: &[&str] = &[
     "cuc manh",
     "bootleg",
     "dj",
+    "spedup",
+    "speedup",
+    "daycore",
+    "tiktok version",
+    "tik tok version",
+    "vietmix",
+    "viet mix",
+    "bay phong",
 ];
 
 const COVER_PHRASES: &[&str] = &[
@@ -320,11 +423,10 @@ pub fn analyze(track: &TrackMeta) -> TrackSignals {
     )));
     let title_words = fold_words(&track.title);
 
+    let combined_raw = format!("{} {} {}", track.title, track.artist, track.album);
     let raw_ai_generic = contains_any_phrase(&padded, AI_GENERIC_PHRASES)
-        || has_bracketed_ai_tag(&format!(
-            "{} {} {}",
-            track.title, track.artist, track.album
-        ))
+        || has_bracketed_ai_tag(&combined_raw)
+        || has_dotted_ai_tag(&combined_raw)
         || has_ai_near_generation_word(&title_words);
 
     // "AI Cover" / "Bìa AI" at the start of a title is an explicit AI tag,
@@ -667,5 +769,55 @@ mod tests {
             titles,
             vec!["Ai Chung Tình Được Mãi", "Chúng Ta Của Tương Lai"]
         );
+    }
+
+    #[test]
+    fn detects_dotted_ai_tags_and_symbol_brackets() {
+        let dotted = analyze(&make_track("Em Gì Ơi (A.I. Cover)", "Channel X"));
+        assert!(dotted.is_ai);
+        let bracket_dotted = analyze(&make_track("Nơi Này Có Anh [A.I.]", "Some Channel"));
+        assert!(bracket_dotted.is_ai);
+        let trailing_dotted = analyze(&make_track("Bài Ca Hay - A.I", "Channel"));
+        assert!(trailing_dotted.is_ai);
+        let symbol_tag = analyze(&make_track("Bài Ca (AI✓)", "Channel"));
+        assert!(symbol_tag.is_ai);
+        let spaced_dots = analyze(&make_track("Song (A. I. Version)", "Channel"));
+        assert!(spaced_dots.is_ai);
+    }
+
+    #[test]
+    fn detects_new_generation_tools_and_vietnamese_ai_phrases() {
+        for (title, artist) in [
+            ("Chill Song (MusicGen)", "Studio"),
+            ("Beat Stable Audio Demo", "X"),
+            ("Song (Jammable Cover)", "X"),
+            ("Song (Voicify AI)", "X"),
+            ("DiffSinger Test Track", "X"),
+            ("Synthesizer V Demo", "X"),
+            ("Giọng Ca AI - Em Đã Quên Anh", "X"),
+            ("Bài Hát Làm Bằng AI", "X"),
+            ("Hát Lại Bằng AI - Nơi Này Có Anh", "X"),
+            ("Nhạc Viết Bằng AI 2026", "X"),
+        ] {
+            let s = analyze(&make_track(title, artist));
+            assert!(s.is_ai, "expected AI flag for {title}");
+        }
+    }
+
+    #[test]
+    fn detects_new_remix_variants_without_false_positives() {
+        assert!(analyze(&make_track("Song (SpedUp)", "X")).is_remix);
+        assert!(analyze(&make_track("Song Daycore", "X")).is_remix);
+        assert!(analyze(&make_track("Song TikTok Version", "X")).is_remix);
+        assert!(analyze(&make_track("Việt Mix 2026", "DJ X")).is_remix);
+        assert!(analyze(&make_track("Bay Phòng Cực Căng", "DJ X")).is_remix);
+
+        // Legit Vietnamese titles must stay clean (pronoun "ai", "mai", dotted initials).
+        let legit = analyze(&make_track("Ai Là Người Ta", "Hà Anh Tuấn"));
+        assert!(!legit.is_ai && !legit.is_remix && !legit.is_medley);
+        let mai = analyze(&make_track("Mãi Yêu Em", "Ca Sĩ A"));
+        assert!(!mai.is_ai);
+        let dotted_name = analyze(&make_track("Bài Ca Mùa Hè", "M. A. Ivan"));
+        assert!(!dotted_name.is_ai);
     }
 }

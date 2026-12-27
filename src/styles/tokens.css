@@ -1,6 +1,8 @@
 /* ==========================================================================
-   AuraWave Design Tokens — v2.3 Minimal Form × Subtle Glassmorphism
-   Matte obsidian surfaces + whisper frosted glass + soft mint-ice accent
+   AuraWave Design Tokens — v3.0 Liquid Glass Minimal (unified cross-platform)
+   Matte obsidian surfaces + whisper frosted glass + soft mint-ice accent.
+   Canonical brand palette shared with Android MinimalGlassTokens
+   (android-app/designsystem/.../MinimalGlass.kt). Keep both files in sync.
    ========================================================================== */
 
 :root {
@@ -28,6 +30,10 @@
   --surface-pearl: #F5F7FA;
   --shadow-dock: 0 14px 36px rgba(0, 0, 0, 0.45);
 
+  /* Liquid Glass parity tokens (match Android MinimalGlassTokens.Specular / .Dock) */
+  --color-glass-specular: rgba(255, 255, 255, 0.28);
+  --color-bg-dock: rgba(16, 18, 28, 0.68);
+
   /* Text */
   --color-text-primary: #F5F7FA;
   --color-text-secondary: #9AA1AD;
@@ -40,6 +46,8 @@
   --color-accent-press: #4DB68D;
   --color-accent-subtle: rgba(110, 231, 183, 0.1);
   --color-accent-violet: #8b5cf6;
+  /* Semantic like/heart & destructive-warm (matches Android MinimalGlassTokens.Coral) */
+  --color-like: #FF375F;
   --color-danger: #f3727f;
   --color-warning: #ffa42b;
 

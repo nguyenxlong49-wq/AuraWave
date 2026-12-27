@@ -72,6 +72,7 @@ object VerifiedMusicRegistry {
 
     private val suspiciousAiChannelTokens = listOf(
         "ai", "suno", "udio", "music ai", "nhac ai", "auto music", "chill vibes",
+        "lofi girl",
         "study beats", "music box", "top hits", "best songs", "trending music",
         "relaxing music", "sleep music", "background music", "no copyright", "royalty free"
     )
