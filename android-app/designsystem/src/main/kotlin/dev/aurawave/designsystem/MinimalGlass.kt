@@ -25,13 +25,21 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+/**
+ * Canonical brand palette shared with Windows src/styles/tokens.css (v3.0 Liquid Glass Minimal).
+ * Keep both files in sync: BgDeep ↔ --color-bg-app, Pearl ↔ --surface-pearl,
+ * Mint ↔ --color-accent-primary, Coral ↔ --color-like.
+ * Glass alpha levels are platform-tuned: Android fakes frosted glass with gradient
+ * sheen + rim (no per-item blur for 120Hz scrolling), so fills run higher than
+ * Windows' real backdrop-filter blur.
+ */
 object MinimalGlassTokens {
-    val BgDeep = Color(0xFF07080C)
-    val Pearl = Color(0xFFFFFFFF)
+    val BgDeep = Color(0xFF090A0D)
+    val Pearl = Color(0xFFF5F7FA)
     val Slate = Color(0xB0FFFFFF)
     val Muted = Color(0x6BFFFFFF)
     val Coral = Color(0xFFFF375F)
-    val Mint = Color(0xFF5EEAD4)
+    val Mint = Color(0xFF6EE7B7)
     val Whisper = Color.White.copy(alpha = 0.06f)
     val Elevated = Color.White.copy(alpha = 0.12f)
     val Active = Color.White.copy(alpha = 0.20f)
@@ -45,8 +53,8 @@ fun AuraWaveTheme(content: @Composable () -> Unit) {
     val t = MinimalGlassTokens
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = t.Coral,
-            secondary = t.Mint,
+            primary = t.Mint,
+            secondary = t.Coral,
             background = t.BgDeep,
             surface = t.BgDeep,
             onBackground = t.Pearl,
