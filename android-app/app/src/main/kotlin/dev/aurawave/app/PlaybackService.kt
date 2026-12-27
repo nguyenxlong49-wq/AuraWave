@@ -20,8 +20,8 @@ import java.io.IOException
 /**
  * Background Media3 Session Service owning the full playback queue!
  * Uses `ResolvingDataSource` to resolve `aurawave://track/<videoId>` URIs lazily on ExoPlayer's
- * loader thread (0ms local offline file first, then rotating multi-client Innertube stream URL),
- * enabling native Lock Screen, Notification, and Bluetooth Next/Prev/Auto-Advance even when UI is closed.
+ * loader thread (0ms local offline file first, then VISIONOS/IOS/ANDROID stream URL with per-request
+ * User-Agent header), enabling native Lock Screen, Notification, and Bluetooth Next/Prev/Auto-Advance.
  */
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
@@ -38,21 +38,28 @@ class PlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        // Keep `setUserAgent(null)` and place the default User-Agent inside `defaultRequestProperties`
+        // so per-client `dataSpec.httpRequestHeaders["User-Agent"]` is NEVER overwritten by DefaultHttpDataSource!
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(YouTubeMusicClient.STREAM_USER_AGENT)
+            .setUserAgent(null)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(12000)
             .setReadTimeoutMs(15000)
-            .setDefaultRequestProperties(mapOf("Origin" to "https://www.youtube.com"))
+            .setDefaultRequestProperties(
+                mapOf(
+                    "User-Agent" to YouTubeMusicClient.STREAM_USER_AGENT,
+                    "Origin" to "https://www.youtube.com"
+                )
+            )
 
         val baseFactory = DefaultDataSource.Factory(this, httpFactory)
         val resolvingFactory = ResolvingDataSource.Factory(baseFactory) { dataSpec: DataSpec ->
             val uri = dataSpec.uri
-            if (uri.scheme != "aurawave") {
+            if (!uri.scheme.equals("aurawave", ignoreCase = true)) {
                 return@Factory dataSpec
             }
-            val videoId = uri.host?.takeIf { it.isNotBlank() }
-                ?: uri.lastPathSegment.orEmpty()
+            val videoId = YouTubeMusicClient.extractAuraWaveVideoId(uri.toString())
+                ?: throw IOException("URI bài hát không hợp lệ: $uri")
 
             // Tier 0: Local offline file -> 0ms!
             val localFile = findOfflineFile(videoId)
@@ -62,11 +69,11 @@ class PlaybackService : MediaSessionService() {
                     .build()
             }
 
-            // Tier 1: Rotating multi-client Innertube resolution with matching User-Agent
+            // Tier 1: VISIONOS (with visitorData self-healing) + multi-client Innertube fallback
             val resolved = YouTubeMusicClient.resolveStreamBlocking(videoId)
                 ?: throw IOException(
                     YouTubeMusicClient.lastErrorFor(videoId)
-                        ?: "Không thể giải mã luồng phát cho $videoId"
+                        ?: "Không thể lấy luồng phát YouTube cho $videoId"
                 )
 
             val mergedHeaders = HashMap(dataSpec.httpRequestHeaders)

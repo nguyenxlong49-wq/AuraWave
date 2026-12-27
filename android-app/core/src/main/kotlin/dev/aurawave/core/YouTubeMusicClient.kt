@@ -118,10 +118,37 @@ object YouTubeMusicClient {
 
     fun lastErrorFor(videoId: String): String? = lastResolveErrors[videoId]
 
-    /** Evicts cached URL and puts the client that served it on temporary cooldown so retry rotates to a fresh client! */
+    /**
+     * Pure, deterministic extractor for `aurawave://track/<11-char-videoId>` or `aurawave://<11-char-videoId>`.
+     * Never confuses the URI host `"track"` with the actual 11-character YouTube videoId!
+     */
+    fun extractAuraWaveVideoId(rawUri: String): String? {
+        val trimmed = rawUri.trim()
+        if (!trimmed.startsWith("aurawave://", ignoreCase = true)) return null
+        val withoutScheme = trimmed.substringAfter("://").substringBefore("?").substringBefore("#")
+        val segments = withoutScheme.split('/').filter { it.isNotBlank() }
+        // Check from rightmost path segment backwards for a valid 11-char YouTube videoId
+        for (i in segments.indices.reversed()) {
+            val cand = segments[i].trim()
+            if (cand.length == 11 && cand.all { it.isLetterOrDigit() || it == '_' || it == '-' }) {
+                return cand
+            }
+        }
+        return null
+    }
+
+    /**
+     * Evicts cached URL on playback error.
+     * Note: VISIONOS_0.1 is YouTube's primary unthrottled full-track client; instead of locking
+     * VISIONOS_0.1 out for 10 minutes on a single network/token hiccup, we force-refresh `visitorData`
+     * so retry #1 immediately gets a fresh VISIONOS session!
+     */
     fun invalidateCachedStream(videoId: String, penalizeClient: Boolean = true) {
         val prev = streamCache.remove(videoId)
-        if (penalizeClient && prev != null) {
+        if (prev?.clientTag == "VISIONOS_0.1") {
+            cachedVisitorData = ""
+            cachedVisitorAt = 0L
+        } else if (penalizeClient && prev != null) {
             clientCooldownUntil[prev.clientTag] = System.currentTimeMillis() + CLIENT_COOLDOWN_MS
         }
     }
@@ -189,9 +216,9 @@ object YouTubeMusicClient {
             .put("gl", "VN")
     )
 
-    private fun fetchFreshVisitorData(): String {
+    private fun fetchFreshVisitorData(forceRefresh: Boolean = false): String {
         val now = System.currentTimeMillis()
-        if (cachedVisitorData.isNotBlank() && now - cachedVisitorAt < 25 * 60 * 1000L) {
+        if (!forceRefresh && cachedVisitorData.isNotBlank() && now - cachedVisitorAt < 25 * 60 * 1000L) {
             return cachedVisitorData
         }
         val fresh = runCatching {
@@ -214,7 +241,7 @@ object YouTubeMusicClient {
             val (_, resp) = postJson(
                 "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false",
                 payload,
-                "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L) gzip"
+                "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
             )
             resp.optJSONObject("responseContext")?.optString("visitorData").orEmpty()
         }.getOrDefault("")
@@ -481,7 +508,7 @@ object YouTubeMusicClient {
             headers
         )
         if (httpCode !in 200..299) {
-            if (httpCode == 403 || httpCode == 429) {
+            if ((httpCode == 403 || httpCode == 429) && spec.tag != "VISIONOS_0.1") {
                 clientCooldownUntil[spec.tag] = System.currentTimeMillis() + CLIENT_COOLDOWN_MS
             }
             throw IllegalStateException("${spec.tag}: HTTP $httpCode")
@@ -489,7 +516,7 @@ object YouTubeMusicClient {
         val status = resp.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
         if (status != "OK") {
             val reason = resp.optJSONObject("playabilityStatus")?.optString("reason").orEmpty().ifBlank { status }
-            if (status == "LOGIN_REQUIRED") {
+            if (status == "LOGIN_REQUIRED" && spec.tag != "VISIONOS_0.1") {
                 clientCooldownUntil[spec.tag] = System.currentTimeMillis() + CLIENT_COOLDOWN_MS
             }
             throw IllegalStateException("${spec.tag}: $status ($reason)")
@@ -518,18 +545,42 @@ object YouTubeMusicClient {
             streamCache.entries.removeIf { now - it.value.resolvedAtMs >= STREAM_CACHE_TTL_MS }
         }
 
-        val visitorData = fetchFreshVisitorData()
+        var visitorData = fetchFreshVisitorData(forceRefresh = forceRefresh)
         val errors = mutableListOf<String>()
 
-        // Pass 1: Clients NOT currently on cooldown
-        val activeClients = clientPool.filter { (clientCooldownUntil[it.tag] ?: 0L) <= now }
-        val orderedClients = if (activeClients.isNotEmpty()) {
-            activeClients + clientPool.filterNot { it in activeClients }
-        } else {
-            clientPool
+        // Always try VISIONOS_0.1 first (full-track unthrottled); if cached visitorData expired,
+        // self-heal once with a freshly minted visitorData before falling back to IOS/ANDROID!
+        val visionSpec = clientPool.first()
+        val firstVisionTry = tryResolveWithClient(videoId, visionSpec, visitorData)
+        firstVisionTry.onSuccess { resolved ->
+            lastResolveErrors.remove(videoId)
+            streamCache[videoId] = resolved
+            return resolved
+        }.onFailure { err ->
+            errors += (err.message ?: visionSpec.tag)
         }
 
-        for (spec in orderedClients) {
+        if (!forceRefresh) {
+            visitorData = fetchFreshVisitorData(forceRefresh = true)
+            if (visitorData.isNotBlank()) {
+                tryResolveWithClient(videoId, visionSpec, visitorData).onSuccess { resolved ->
+                    lastResolveErrors.remove(videoId)
+                    streamCache[videoId] = resolved
+                    return resolved
+                }
+            }
+        }
+
+        // Fallback clients (IOS -> ANDROID)
+        val fallbackClients = clientPool.drop(1)
+        val activeFallbacks = fallbackClients.filter { (clientCooldownUntil[it.tag] ?: 0L) <= now }
+        val orderedFallbacks = if (activeFallbacks.isNotEmpty()) {
+            activeFallbacks + fallbackClients.filterNot { it in activeFallbacks }
+        } else {
+            fallbackClients
+        }
+
+        for (spec in orderedFallbacks) {
             tryResolveWithClient(videoId, spec, visitorData)
                 .onSuccess { resolved ->
                     lastResolveErrors.remove(videoId)

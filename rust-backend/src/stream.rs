@@ -323,7 +323,7 @@ async fn fetch_fresh_visitor_data(state: &SharedState) -> String {
         .post("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
         .header(
             "User-Agent",
-            "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L) gzip",
+            "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
         )
         .json(&payload)
         .send()

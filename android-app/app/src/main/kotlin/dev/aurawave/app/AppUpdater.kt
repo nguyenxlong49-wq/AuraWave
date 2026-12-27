@@ -186,17 +186,17 @@ class AppUpdater(context: Context) {
                 throw SecurityException("Cảnh báo bảo mật: SHA-256 file APK không khớp! Đã hủy cài đặt.")
             }
 
-            // Verify APK archive structure & packageName match before opening installer
-            val archiveInfo = appContext.packageManager.getPackageArchiveInfo(part.absolutePath, 0)
-            if (archiveInfo == null || archiveInfo.packageName != appContext.packageName) {
-                part.delete()
-                throw SecurityException("File APK tải về không hợp lệ hoặc sai định danh gói.")
-            }
-
             if (dest.exists()) dest.delete()
             if (!part.renameTo(dest)) {
                 part.delete()
                 throw IllegalStateException("Không thể lưu gói cập nhật APK.")
+            }
+
+            // Verify APK archive structure & packageName match on the final .apk file
+            val archiveInfo = appContext.packageManager.getPackageArchiveInfo(dest.absolutePath, 0)
+            if (archiveInfo == null || archiveInfo.packageName != appContext.packageName) {
+                dest.delete()
+                throw SecurityException("File APK tải về không hợp lệ hoặc sai định danh gói.")
             }
             dest
         } finally {

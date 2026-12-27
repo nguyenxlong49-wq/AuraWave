@@ -12,8 +12,8 @@ android {
         applicationId = "dev.aurawave.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 33
-        versionName = "3.8"
+        versionCode = 34
+        versionName = "3.9"
     }
     signingConfigs {
         create("release") {
