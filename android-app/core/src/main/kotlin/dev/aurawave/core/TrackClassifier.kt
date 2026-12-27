@@ -28,7 +28,21 @@ object TrackClassifier {
         "voice clone", "clone giong", "deepfake", "ai voice", "voice ai",
         "ai cover", "cover ai", "cover by ai", "ai version", "ai remake",
         "bia ai", "ai bia", "bia bang ai", "bia do ai", "bia bai hat ai", "bia nhac ai", "anh bia ai",
-        "bot hat", "robot hat"
+        "bot hat", "robot hat",
+        // Synced with Rust track_filter::AI_COVER_PHRASES
+        "nhan ban ai", "ai phien ban", "ai sing cover",
+        // Newer generation tools & voice-model ecosystems (keep in sync with Rust)
+        "stable audio", "musicgen", "music gen", "audiocraft", "audio craft",
+        "soundful", "voicify", "jammable", "voicemod", "voice mod",
+        "ace studio", "synthesizer v", "synth v", "diffsinger", "diff singer",
+        "voice conversion", "voice model", "rvc model", "sovits model",
+        "ai vocals", "ai produced", "produced by ai", "ai production",
+        "composed by ai", "ai composition", "lyrics by ai", "ai lyrics",
+        "written by ai", "ai songwriter",
+        "generated with ai", "created with ai", "made using ai", "powered by ai",
+        "ai mv",
+        "giong ca ai", "ca khuc ai", "hat lai bang ai", "ai hat lai",
+        "viet bang ai", "lam bang ai", "nhac lam bang ai", "ai lam nhac", "cong nghe ai"
     )
 
     private val medleyPhrases = listOf(
@@ -37,7 +51,9 @@ object TrackClassifier {
         "tong hop", "tuyen tap", "chuoi bai", "chuoi hit",
         "hit mix", "dj mix", "mix dj", "mixset", "set nhac",
         "remix total", "total remix", "gan nhac", "ghep bai",
-        "full album", "1 hour", "1 gio"
+        "full album", "1 hour", "1 gio",
+        // Synced with Rust track_filter::MEDLEY_PHRASES
+        "phantasia", "suite"
     )
 
     private val remixPhrases = listOf(
@@ -47,7 +63,10 @@ object TrackClassifier {
         "tiktok mix", "tik tok mix", "bass boosted",
         "sped up", "speed up", "nightcore",
         "slowed reverb", "slowed and reverb", "8d audio",
-        "cuc cang", "cuc manh", "bootleg", "dj"
+        "cuc cang", "cuc manh", "bootleg", "dj",
+        "spedup", "speedup", "daycore",
+        "tiktok version", "tik tok version",
+        "vietmix", "viet mix", "bay phong"
     )
 
     private val separatorAiRegex = Regex("""(?i)(^|\s)([-|/•:]\s*ai(\s|$)|ai\s*[-|/•:])""")
@@ -58,11 +77,47 @@ object TrackClassifier {
         val brackets = listOf('[' to ']', '(' to ')', '【' to '】', '（' to '）', '{' to '}')
         return brackets.any { (open, close) ->
             lower.split(open).drop(1).any { segment ->
-                val inside = segment.substringBefore(close).trim()
+                // Strip dots before folding so "[A.I.]" folds to "ai";
+                // folding also absorbs emoji/symbols ("(AI✓)" -> "ai").
+                val inside = fold(segment.substringBefore(close).replace(".", ""))
                 inside == "ai" ||
                     inside.startsWith("ai ") ||
                     inside.endsWith(" ai") ||
                     inside.contains(" ai ")
+            }
+        }
+    }
+
+    /** Detects dotted "A.I." / "A.I" tags that folding would split into "a i". */
+    private fun hasDottedAiTag(raw: String): Boolean {
+        val chars = raw.lowercase().toCharArray()
+        for (i in chars.indices) {
+            if (chars[i] != 'a' || chars.getOrNull(i + 1) != '.') continue
+            if (i > 0 && chars[i - 1].isLetterOrDigit()) continue
+            var j = i + 2
+            while (j < chars.size && chars[j].isWhitespace()) j++
+            if (chars.getOrNull(j) == 'i') {
+                val after = chars.getOrNull(j + 1)
+                if (after == null || after == '.' || !after.isLetterOrDigit()) return true
+            }
+        }
+        return false
+    }
+
+    private val generationWords = setOf(
+        "bia", "voice", "suno", "udio", "generated", "tao", "clone", "deepfake", "giong"
+    )
+
+    /**
+     * "ai" within ±4 words of a generation/cover cue in the title (ported from
+     * Rust has_ai_near_generation_word). Generic words like "cover" are excluded
+     * so "Ai Là Ai (Cover)" stays a legit human cover.
+     */
+    private fun hasAiNearGenerationWord(title: String): Boolean {
+        val words = fold(title).split(" ").filter { it.isNotEmpty() }
+        return words.withIndex().any { (i, w) ->
+            w == "ai" && words.withIndex().any { (j, other) ->
+                j != i && kotlin.math.abs(j - i) <= 4 && other in generationWords
             }
         }
     }
@@ -80,6 +135,8 @@ object TrackClassifier {
         if (medleyPhrases.any { words.contains(" $it ") }) return false
         if (remixPhrases.any { words.contains(" $it ") }) return false
         if (hasBracketedOrTaggedAi(combinedRaw)) return false
+        if (hasDottedAiTag(combinedRaw)) return false
+        if (hasAiNearGenerationWord(title)) return false
         if (VerifiedMusicRegistry.isSuspiciousUnverifiedChannel(artist, album)) return false
         return !Regex("""(?i)\((cover|karaoke|lofi|live)\b|\[(cover|karaoke|lofi|live)\b""").containsMatchIn(title)
     }
