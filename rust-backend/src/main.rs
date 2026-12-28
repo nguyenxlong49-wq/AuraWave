@@ -1,3 +1,4 @@
+pub mod are;
 mod logger;
 mod lyrics;
 mod models;
@@ -239,6 +240,7 @@ async fn api_health(State(state): State<SharedState>) -> impl IntoResponse {
         "engine": "AuraWave Rust Backend (Axum + Tokio)",
         "backendLanguage": "Rust",
         "vaultEngine": state.vault.engine_description(),
+        "areStorageEngine": state.are.storage.engine_description(),
         "masvsHardened": true,
         "sessionAuthEnforced": !state.session_token.is_empty(),
         "ytdlpReady": ytdlp_ready
@@ -874,9 +876,15 @@ async fn main() {
         initial_known.insert(t.video_id.clone(), t);
     }
 
+    // Initialize Enterprise ARE Dual-Mode Relational & Vector Engine (Phase 1)
+    let are = are::AreEngine::open(&data_dir, &vault)
+        .await
+        .expect("Failed to initialize AuraWave Recommendation Engine (ARE)");
+
     let state: SharedState = Arc::new(AppState {
         http,
         vault,
+        are,
         session_token,
         cache_audio_dir,
         log_file_path,

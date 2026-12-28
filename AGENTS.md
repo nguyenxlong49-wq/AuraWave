@@ -57,3 +57,25 @@ Check `.agents/skills/` and load the matching skill before writing code:
 - Building Android `.apk` engine, playback service, or Keystore Vault → `.agents/skills/android-apk-builder/SKILL.md`
 - Implementing Minimal × Glassmorphism screens on Android or Windows → `.agents/skills/minimal-glass-ui-sync/SKILL.md`
 - Implementing or integrating the App Launch Intro animation → `.agents/skills/app-launch-motion/SKILL.md`
+- Building ANY module of **AuraWave Recommendation Engine (ARE)** → `.agents/skills/are-recommendation-engine/SKILL.md`
+- **Opus 5.5** working on ARE Online Rust Backend, `/v1/*` API & Liquid Glass UI → `.agents/skills/are-opus55-backend-ui/SKILL.md`
+- **Qwen 4.0-Max** working on ARE Collaborative/Hybrid/Deep ML Pipeline, MLOps & Docker/CI → `.agents/skills/are-qwen40max-ml-ranking/SKILL.md`
+
+---
+
+## 5. AuraWave Recommendation Engine (ARE) — Opus 5.5 & Qwen 4.0-Max Division Constitution
+
+Phase 0 (Repository Audit) and Phase 1 (Dual-Mode 14-Table PostgreSQL 16 + `pgvector` / Embedded SQLite WAL Database, Canonical Entity Resolution, `ContentEligibilityService`, `DualModeCache`, and Inter-Agent `contracts.rs`) are **COMPLETED & VERIFIED**.
+
+Remaining phases (Phase 2 → Phase 9) are partitioned across **Opus 5.5** and **Qwen 4.0-Max** with strict `1 Agent = 1 Branch` and `Zero Overlapping Files`:
+
+| AI Agent | Assigned Git Branch | Owned Phases | Exclusively Owned Paths | Required Skills |
+| :--- | :--- | :--- | :--- | :--- |
+| **Opus 5.5** | `feat/opus55-are-backend-api-ui` | **Phases 2, 3, 7, 9A** | `rust-backend/src/are/{events,profile,features,content_based,context_aware,api,openapi,rate_limit}.rs`, `rust-backend/src/{main,recommend}.rs`, `src/**`, `tests/**` | `are-recommendation-engine` + `are-opus55-backend-ui` |
+| **Qwen 4.0-Max** | `feat/qwen40max-are-ml-ranking-ops` | **Phases 4, 5, 6, 8, 9B** | `ml-pipeline/**`, `rust-backend/src/are/{collab,lgbm_scorer,hybrid,reranker,two_tower,monitoring}.rs`, `Dockerfile.*`, `docker-compose.yml`, `.env.example`, `.github/workflows/are-ci.yml`, `docs/**` | `are-recommendation-engine` + `are-qwen40max-ml-ranking` |
+
+### Shared ARE Non-Negotiables for Both Agents
+1. **Inter-Agent Boundary:** Communicate across retrieval and ranking exclusively through `rust-backend/src/are/contracts.rs` (`RetrievalCandidate`, `CandidateSignals`, `ReasonCode`, `PublicRecommendedTrack`, `RankingRequestContext`, `ModelReadinessState`).
+2. **Dual-Mode Runtime:** Every database/cache feature must support **Enterprise Mode** (`DATABASE_URL` PostgreSQL 16 + `pgvector`, `REDIS_URL` Redis 7) AND **Standalone Desktop Mode** (`rusqlite` bundled WAL + in-memory vector/TTL cache) so `AuraWave.exe` runs with zero external daemons.
+3. **Zero Fake Data / Zero Fake AI:** Never hardcode dummy recommendations or fabricate ML metrics. Unplayed songs are NEVER negative feedback. Gate CF and Deep Learning on `min_interactions_gate` and report `PipelineReadyAwaitingVolume` honestly when data is sparse.
+4. **Phase Gate Reporting:** At the end of every phase, run all automated tests (`cargo test --target x86_64-pc-windows-gnu` with MinGW on `PATH`), update `[x]` in `ARE_HANDOVER_QWEN40MAX_OPUS55.md`, and emit the 12-item Phase Acceptance Report (`Implemented / Tested / Verified / Production Ready`).

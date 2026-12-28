@@ -20,6 +20,9 @@ aes-gcm = { version = "0.10.3", features = ["std", "zeroize"] }
 sha2 = "0.10"
 subtle = "2.5"
 zeroize = "1.7"
+uuid = { version = "=1.6.1", features = ["v4", "v5", "serde"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+tokio-postgres = "0.7"
 
 [profile.release]
 opt-level = 3

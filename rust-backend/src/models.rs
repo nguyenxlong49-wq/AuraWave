@@ -155,6 +155,7 @@ pub type DownloadWatchRx = watch::Receiver<Option<Result<PathBuf, String>>>;
 pub struct AppState {
     pub http: reqwest::Client,
     pub vault: Arc<EncryptedMongoVault>,
+    pub are: Arc<crate::are::AreEngine>,
     pub session_token: Zeroizing<String>,
     pub cache_audio_dir: PathBuf,
     pub log_file_path: PathBuf,
