@@ -7,11 +7,17 @@
 //! - `storage`: Dual-Mode Relational & Vector DB (`PostgreSQL 16 + pgvector` / `Embedded SQLite WAL`).
 
 pub mod cache;
+pub mod collab;
 pub mod contracts;
 pub mod domain;
 pub mod eligibility;
+pub mod hybrid;
+pub mod lgbm_scorer;
+pub mod monitoring;
 pub mod providers;
+pub mod reranker;
 pub mod storage;
+pub mod two_tower;
 
 use crate::are::cache::DualModeCache;
 
