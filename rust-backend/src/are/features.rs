@@ -107,8 +107,25 @@ pub fn l2_normalize(v: &mut [f32]) {
     }
 }
 
+#[inline]
 pub fn dot(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
+    let n = a.len().min(b.len());
+    let mut sum0 = 0.0_f32;
+    let mut sum1 = 0.0_f32;
+    let mut sum2 = 0.0_f32;
+    let mut sum3 = 0.0_f32;
+    let chunks = n / 4;
+    for i in 0..chunks {
+        let base = i * 4;
+        sum0 += a[base] * b[base];
+        sum1 += a[base + 1] * b[base + 1];
+        sum2 += a[base + 2] * b[base + 2];
+        sum3 += a[base + 3] * b[base + 3];
+    }
+    for i in (chunks * 4)..n {
+        sum0 += a[i] * b[i];
+    }
+    (sum0 + sum1) + (sum2 + sum3)
 }
 
 /// Builds the canonical 128-d L2-normalized content embedding for a song.
