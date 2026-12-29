@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "modelFamily": "two_tower",
+  "semver": "0.1.0",
+  "dim": 128,
+  "readiness": "pipeline_ready_awaiting_volume",
+  "minInteractionsGate": 20,
+  "minUsersGate": 2,
+  "minDistinctSongs": 8,
+  "userFeatureDim": 4,
+  "songFeatureDim": 4,
+  "userEncoder": null,
+  "songEncoder": null,
+  "userEmbeddings": {},
+  "songEmbeddings": {},
+  "trainingStats": {
+    "gate": {
+      "ready": false,
+      "state": "pipeline_ready_awaiting_volume",
+      "interactionCount": 2,
+      "positiveInteractions": 2,
+      "distinctSongs": 2,
+      "distinctUsers": 1,
+      "minInteractionsGate": 20,
+      "minDistinctSongs": 8,
+      "minDistinctUsers": 2
+    },
+    "hyperparameters": {
+      "embeddingDim": 128,
+      "hiddenDims": [
+        64
+      ],
+      "epochs": 30,
+      "batchSize": 32,
+      "learningRate": 0.01,
+      "temperature": 0.2,
+      "bprWeight": 0.5,
+      "labelSmoothing": 0.05,
+      "seed": 42,
+      "loss": "infonce_plus_bpr"
+    },
+    "skippedReason": "insufficient_interactions_gate"
+  }
+}

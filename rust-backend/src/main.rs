@@ -935,14 +935,22 @@ async fn main() {
     });
     logger::info(&state, "AuraWave Rust backend initialized");
 
-    // Strict Loopback CORS Policy (blocks arbitrary external websites / DNS rebinding!)
+    // Strict Loopback + Configured Container CORS Policy (blocks arbitrary external websites / DNS rebinding!)
+    let extra_origins: Vec<String> = std::env::var("AURAWAVE_CORS_ORIGINS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
     let strict_cors = CorsLayer::new()
-        .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _| {
+        .allow_origin(AllowOrigin::predicate(move |origin: &HeaderValue, _| {
             let s = origin.to_str().unwrap_or("");
             s == "null"
                 || s == "http://127.0.0.1:47831"
+                || s == "http://localhost:47831"
                 || s == "http://127.0.0.1:5173"
                 || s == "http://localhost:5173"
+                || extra_origins.iter().any(|o| o == s)
         }))
         .allow_methods([
             Method::GET,
@@ -994,7 +1002,11 @@ async fn main() {
         .layer(strict_cors)
         .with_state(state);
 
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let bind_ip: IpAddr = std::env::var("AURAWAVE_BIND_HOST")
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)));
+    let addr = SocketAddr::new(bind_ip, port);
     println!(
         "[AuraWave-Rust] OWASP MASVS Hardened Engine + Encrypted MongoDB Vault on http://{}",
         addr
@@ -1002,7 +1014,7 @@ async fn main() {
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
-        .expect("Failed to bind loopback port");
+        .expect("Failed to bind server address");
     axum::serve(listener, app).await.expect("Server error");
 }
 

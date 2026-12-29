@@ -160,6 +160,13 @@ pub fn build_openapi_v1_spec() -> Value {
                     "security": [{ "AreServiceToken": [] }],
                     "responses": { "200": { "description": "Catalog & event pipeline diagnostics" }, "401": { "description": "Missing or invalid X-ARE-Service-Token" } }
                 }
+            },
+            "/v1/internal/metrics": {
+                "get": {
+                    "summary": "Service-authenticated MLOps monitoring snapshot (P50/P95/P99 latencies, fallback rates, alerts, CF data gate)",
+                    "security": [{ "AreServiceToken": [] }],
+                    "responses": { "200": { "description": "Monitoring & breaker metrics" }, "401": { "description": "Missing or invalid X-ARE-Service-Token" } }
+                }
             }
         }
     })

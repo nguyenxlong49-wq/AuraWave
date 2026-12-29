@@ -1,0 +1,159 @@
+name: ARE CI (Rust + PostgreSQL pgvector + Redis 7 + ML Pipeline)
+
+"on":
+  push:
+    branches:
+      - main
+      - "feat/opus55-are-backend-api-ui"
+      - "feat/qwen40max-are-ml-ranking-ops"
+    paths:
+      - "rust-backend/**"
+      - "ml-pipeline/**"
+      - "migrations/**"
+      - "src/**"
+      - "tests/**"
+      - "Dockerfile.*"
+      - "docker-compose.yml"
+      - ".dockerignore"
+      - ".github/workflows/are-ci.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "rust-backend/**"
+      - "ml-pipeline/**"
+      - "migrations/**"
+      - "Dockerfile.*"
+      - "docker-compose.yml"
+      - ".dockerignore"
+      - ".github/workflows/are-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: are-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Rust: full ARE test suite + enterprise PostgreSQL (pgvector) integration
+  # ---------------------------------------------------------------------------
+  rust-tests:
+    name: Rust tests + PostgreSQL pgvector + Redis 7
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: aurawave
+          POSTGRES_USER: aurawave
+          POSTGRES_PASSWORD: aurawave_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aurawave -d aurawave"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://aurawave:aurawave_ci@127.0.0.1:5432/aurawave?sslmode=disable
+      REDIS_URL: redis://127.0.0.1:6379/0
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-backend -> target
+
+      - name: Verify pgvector extension in PostgreSQL service
+        run: |
+          PGPASSWORD=aurawave_ci psql -h 127.0.0.1 -U aurawave -d aurawave -v ON_ERROR_STOP=1 \
+            -c "CREATE EXTENSION IF NOT EXISTS vector;" \
+            -c "SELECT extname, extversion FROM pg_extension WHERE extname = 'vector';"
+
+      - name: Run Rust test suite (ARE Phases 4-8)
+        run: cargo test --manifest-path rust-backend/Cargo.toml --locked
+
+      - name: Run PostgreSQL enterprise-mode integration test (ignored by default)
+        run: >-
+          cargo test --manifest-path rust-backend/Cargo.toml --locked
+          enterprise_postgres_loader_reads_interactions -- --ignored --nocapture
+
+      - name: Release build check
+        run: cargo build --release --manifest-path rust-backend/Cargo.toml --locked
+
+  # ---------------------------------------------------------------------------
+  # Python 3.11 ML: torch (CPU), LightGBM, scikit-learn, MLflow + pytest
+  # ---------------------------------------------------------------------------
+  ml-tests:
+    name: ML pipeline pytest (Python 3.11 + torch CPU + LightGBM + MLflow)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ml-pipeline
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: ml-pipeline/pyproject.toml
+
+      - name: Install CPU-only PyTorch
+        run: pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.2"
+
+      - name: Install aurawave-are-ml with dev + mlops extras
+        run: pip install -e ".[dev]"
+
+      - name: Verify ML runtime imports (torch, lightgbm, scikit-learn, mlflow)
+        run: >-
+          python -c "import mlflow, torch, lightgbm, sklearn, scipy, numpy;
+          print('mlflow', mlflow.__version__, '| torch', torch.__version__, '| lightgbm', lightgbm.__version__)"
+
+      - name: Run pytest suite (collab / ranking / deep / MLOps)
+        run: pytest tests -v --durations=10
+
+      - name: CLI smoke checks (offline pipeline + sequential feasibility)
+        run: |
+          python -m are_ml.pipeline --help
+          python -m are_ml.deep.seq_eval --help
+
+  # ---------------------------------------------------------------------------
+  # Docker: validate compose rendering and Dockerfile lint (no long image build)
+  # ---------------------------------------------------------------------------
+  docker-config:
+    name: Validate Dockerfiles and docker-compose config
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Render docker-compose config with .env.example
+        run: docker compose -f docker-compose.yml --env-file .env.example config -q
+
+      - name: Lint Dockerfile.backend
+        run: docker build --check -f Dockerfile.backend .
+
+      - name: Lint Dockerfile.ml
+        run: docker build --check -f Dockerfile.ml .

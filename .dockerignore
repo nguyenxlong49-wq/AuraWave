@@ -1,0 +1,30 @@
+# Version control & CI
+.git
+.github
+
+# Local dependencies / build outputs
+node_modules
+dist
+release
+rust-backend/target
+android-app
+electron
+
+# Personal listening data, caches, secrets & logs (never bake into images)
+vault
+cache
+bin
+*.db
+*.polo
+*.dpapi
+*.log
+.env
+.env.*
+!.env.example
+
+# Python caches
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.mypy_cache
+**/*.egg-info

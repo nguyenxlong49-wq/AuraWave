@@ -1,15 +1,14 @@
-//! AuraWave Recommendation Engine (ARE) — Enterprise Modular Core.
+//! AuraWave Recommendation Engine (ARE) — Unified Enterprise Modular Core (Phases 0–9).
 //!
-//! Modules active on `feat/opus55-are-backend-api-ui`:
-//! - `domain`, `contracts`, `eligibility`, `providers`, `storage`, `online_store`, `cache`
-//! - `features` (Module D — 128-d L2-normalized Song Feature Engineering)
-//! - `profile` (Module B — Real-Time User Taste Profile Service)
-//! - `events` (Module A — 10-Event Idempotent Async Collection Service)
-//! - `context_aware` (Module H — Session Momentum & Time-of-Day Context Scoring)
-//! - `content_based` (Module E — 128-d Cosine / `pgvector` Retrieval & MMR Selector)
+//! Combines:
+//! - Opus 5.5 (`events`, `profile`, `features`, `content_based`, `context_aware`, `online_store`,
+//!   `api`, `openapi`, `rate_limit`)
+//! - Qwen 4.0-Max (`collab`, `lgbm_scorer`, `hybrid`, `reranker`, `two_tower`, `monitoring`)
+//! - Shared Phase 1 Foundations (`domain`, `contracts`, `eligibility`, `providers`, `storage`, `cache`)
 
 pub mod api;
 pub mod cache;
+pub mod collab;
 pub mod content_based;
 pub mod context_aware;
 pub mod contracts;
@@ -17,21 +16,32 @@ pub mod domain;
 pub mod eligibility;
 pub mod events;
 pub mod features;
+pub mod hybrid;
+pub mod lgbm_scorer;
+pub mod monitoring;
 pub mod online_store;
 pub mod openapi;
 pub mod profile;
 pub mod providers;
 pub mod rate_limit;
+pub mod reranker;
 pub mod storage;
+pub mod two_tower;
 
 use crate::are::cache::DualModeCache;
 use crate::are::content_based::ContentBasedEngine;
 use crate::are::domain::{unix_now_sec, DEFAULT_LOCAL_USER_ID};
-use crate::are::events::{EventCollectionService, IncomingEventPayload, CURRENT_EVENT_SCHEMA_VERSION};
+use crate::are::events::{
+    EventCollectionService, IncomingEventPayload, CURRENT_EVENT_SCHEMA_VERSION,
+};
 use crate::are::features::build_song_embedding;
+use crate::are::hybrid::{HybridRanker, LgbmStage};
+use crate::are::lgbm_scorer::LightGbmTreeScorer;
+use crate::are::monitoring::MonitoringTelemetry;
 use crate::are::profile::UserTasteProfileService;
 use crate::are::providers::{normalize_track_to_bundle, YouTubeMusicProviderAdapter};
 use crate::are::rate_limit::TokenBucketRateLimiter;
+use crate::are::reranker::Reranker;
 use crate::are::storage::DualModeAreStorage;
 use crate::models::TrackMeta;
 use crate::vault::EncryptedMongoVault;
@@ -44,14 +54,17 @@ pub struct AreEngine {
     pub profile: Arc<UserTasteProfileService>,
     pub events: Arc<EventCollectionService>,
     pub content: Arc<ContentBasedEngine>,
+    pub hybrid: HybridRanker,
+    pub reranker: Reranker,
+    pub telemetry: MonitoringTelemetry,
     pub rate_limiter: TokenBucketRateLimiter,
     pub ytmusic_provider: YouTubeMusicProviderAdapter,
 }
 
 impl AreEngine {
-    /// Initializes ARE Dual-Mode Database, applies migrations, starts the async Event Collection
-    /// worker, and non-destructively hydrates initial canonical catalog + interactions from
-    /// `EncryptedMongoVault` on first boot.
+    /// Initializes ARE Dual-Mode Database, applies migrations, configures HybridRanker + MMR Reranker
+    /// + MonitoringTelemetry, starts the async Event Collection worker, and non-destructively
+    /// hydrates initial canonical catalog + interactions from `EncryptedMongoVault` on first boot.
     pub async fn open(data_dir: &Path, vault: &EncryptedMongoVault) -> Result<Arc<Self>, String> {
         let storage = Arc::new(
             DualModeAreStorage::open(data_dir)
@@ -62,6 +75,7 @@ impl AreEngine {
         let profile = Arc::new(UserTasteProfileService::new(storage.clone(), cache.clone()));
         let events = EventCollectionService::new(storage.clone(), cache.clone(), profile.clone());
         let content = Arc::new(ContentBasedEngine::new(storage.clone()));
+        let hybrid = Self::load_hybrid_ranker_from_env();
 
         let engine = Arc::new(Self {
             storage,
@@ -69,12 +83,38 @@ impl AreEngine {
             profile,
             events,
             content,
+            hybrid,
+            reranker: Reranker::new(),
+            telemetry: MonitoringTelemetry::new(),
             rate_limiter: TokenBucketRateLimiter::default(),
             ytmusic_provider: YouTubeMusicProviderAdapter::new(),
         });
 
         engine.bootstrap_from_encrypted_vault(vault).await;
         Ok(engine)
+    }
+
+    fn load_hybrid_ranker_from_env() -> HybridRanker {
+        if let Ok(path_str) = std::env::var("ARE_LGBM_ARTIFACT") {
+            let trimmed = path_str.trim();
+            if !trimmed.is_empty() {
+                let p = Path::new(trimmed);
+                if p.is_file() {
+                    if let Ok(scorer) = LightGbmTreeScorer::from_file(p) {
+                        let ver = std::env::var("ARE_LGBM_VERSION_ID")
+                            .ok()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| "mdl_lightgbm_ltr_1_0_0".to_string());
+                        return HybridRanker::weighted_baseline().with_lgbm_model(
+                            scorer,
+                            LgbmStage::Production,
+                            ver,
+                        );
+                    }
+                }
+            }
+        }
+        HybridRanker::weighted_baseline()
     }
 
     /// Ingests a batch of provider `TrackMeta` items into the ARE canonical catalog with 128-d embeddings.
@@ -112,9 +152,9 @@ impl AreEngine {
             return;
         }
 
-        // Seed starter catalog so cold-start ARE endpoints always have clean verified songs immediately
         let starters = crate::ytmusic::starter_tracks();
-        self.ingest_tracks_with_embeddings(&starters, "ytmusic").await;
+        self.ingest_tracks_with_embeddings(&starters, "ytmusic")
+            .await;
 
         let now = unix_now_sec();
         if let Some(favs) = vault.get_decrypted::<Vec<TrackMeta>>("favorites") {

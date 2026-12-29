@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "modelFamily": "implicit_als",
+  "semver": "0.1.0",
+  "dim": 16,
+  "readiness": "pipeline_ready_awaiting_volume",
+  "minInteractionsGate": 20,
+  "userFactors": {},
+  "itemFactors": {},
+  "trainingStats": {
+    "gate": {
+      "ready": false,
+      "state": "pipeline_ready_awaiting_volume",
+      "interactionCount": 5,
+      "positiveInteractions": 5,
+      "distinctSongs": 5,
+      "distinctUsers": 1,
+      "minInteractionsGate": 20,
+      "minDistinctSongs": 8
+    },
+    "hyperparameters": {
+      "factors": 16,
+      "regularization": 0.1,
+      "alpha": 20.0,
+      "iterations": 15,
+      "seed": 42,
+      "loss": "implicit_als_weighted_mse"
+    },
+    "factorCount": {
+      "users": 0,
+      "songs": 0,
+      "dim": 16
+    },
+    "skippedReason": "insufficient_interactions_gate"
+  }
+}

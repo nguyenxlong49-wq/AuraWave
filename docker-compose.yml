@@ -1,0 +1,109 @@
+# =============================================================================
+# AuraWave ARE — local/self-hosted stack (PostgreSQL 16 + pgvector, Redis 7,
+# aurawave-backend, are-ml). Copy .env.example to .env and adjust secrets first.
+# =============================================================================
+name: aurawave-are
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aurawave}
+      POSTGRES_USER: ${POSTGRES_USER:-aurawave}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aurawave_dev_password}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - are_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aurawave} -d ${POSTGRES_DB:-aurawave}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - are_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  aurawave-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: aurawave-backend:local
+    environment:
+      AURAWAVE_BIND_HOST: ${AURAWAVE_BIND_HOST:-0.0.0.0}
+      AURAWAVE_PORT: 47831
+      AURAWAVE_ROOT_DIR: /app
+      AURAWAVE_DATA_DIR: /data
+      AURAWAVE_STATIC_DIR: /app/dist
+      # Leave empty to disable token auth (local/self-hosted dev only); set a 256-bit hex token in prod.
+      AURAWAVE_SESSION_TOKEN: ${AURAWAVE_SESSION_TOKEN:-}
+      ARE_SERVICE_TOKEN: ${ARE_SERVICE_TOKEN:-}
+      # Optional portable secret for Linux POSIX Envelope KEK wrapping of vault/master.dpapi (0600).
+      AURAWAVE_VAULT_KEY_SECRET: ${AURAWAVE_VAULT_KEY_SECRET:-}
+      AURAWAVE_MONGODB_URI: ${AURAWAVE_MONGODB_URI:-}
+      DATABASE_URL: postgres://${POSTGRES_USER:-aurawave}:${POSTGRES_PASSWORD:-aurawave_dev_password}@postgres:5432/${POSTGRES_DB:-aurawave}?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      ARE_MODEL_DIR: /models
+      ARE_MODEL_REGISTRY: /data/registry.json
+      RUST_LOG: ${RUST_LOG:-info}
+    ports:
+      - "${AURAWAVE_PORT:-47831}:47831"
+    volumes:
+      - are_backend_data:/data
+      - are_models:/models
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:47831/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  are-ml:
+    build:
+      context: .
+      dockerfile: Dockerfile.ml
+    image: aurawave-are-ml:local
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-aurawave}:${POSTGRES_PASSWORD:-aurawave_dev_password}@postgres:5432/${POSTGRES_DB:-aurawave}?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      ARE_MODEL_DIR: /models
+      ARE_MODEL_REGISTRY: /data/registry.json
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-}
+      ARE_SEED: ${ARE_SEED:-2026}
+    volumes:
+      - are_ml_data:/data
+      - are_models:/models
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["python", "-m", "pytest", "tests", "-q"]
+    restart: "no"
+
+volumes:
+  are_pg_data:
+  are_redis_data:
+  are_backend_data:
+  are_ml_data:
+  are_models:

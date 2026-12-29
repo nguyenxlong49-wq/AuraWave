@@ -169,32 +169,179 @@ pub fn secure_wipe_file(path: &Path) {
 }
 
 fn load_or_create_master_key(key_file: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
-    if key_file.exists() {
-        if let Ok(sealed) = std::fs::read(key_file) {
-            #[cfg(windows)]
-            if let Ok(raw) = dpapi_unprotect(&sealed) {
-                if raw.len() == 32 {
-                    let mut key = Zeroizing::new([0u8; 32]);
-                    key.copy_from_slice(&raw);
-                    return Ok(key);
+    #[cfg(windows)]
+    {
+        if key_file.exists() {
+            if let Ok(sealed) = std::fs::read(key_file) {
+                if let Ok(raw) = dpapi_unprotect(&sealed) {
+                    if raw.len() == 32 {
+                        let mut key = Zeroizing::new([0u8; 32]);
+                        key.copy_from_slice(&raw);
+                        return Ok(key);
+                    }
                 }
             }
         }
-    }
 
-    // Generate fresh 256-bit AES-GCM master key via OS CSPRNG (MASVS-CRYPTO-2)
-    let generated = Aes256Gcm::generate_key(OsRng);
-    let mut key = Zeroizing::new([0u8; 32]);
-    key.copy_from_slice(generated.as_slice());
+        // Generate fresh 256-bit AES-GCM master key via OS CSPRNG (MASVS-CRYPTO-2)
+        let generated = Aes256Gcm::generate_key(OsRng);
+        let mut key = Zeroizing::new([0u8; 32]);
+        key.copy_from_slice(generated.as_slice());
 
-    #[cfg(windows)]
-    {
         let sealed = dpapi_protect(&*key)?;
         if let Some(parent) = key_file.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         std::fs::write(key_file, sealed).map_err(|e| e.to_string())?;
+        Ok(key)
     }
+
+    #[cfg(not(windows))]
+    {
+        posix_load_or_create_master_key(key_file)
+    }
+}
+
+/// Linux / POSIX Container Equivalent to Windows DPAPI:
+/// Wraps the 32-byte Vault Data-Encryption Key (DEK) with AES-256-GCM Envelope Encryption (`LNX1`)
+/// under a 256-bit Key-Encryption Key (KEK) derived from `AURAWAVE_VAULT_KEY_SECRET_FILE`,
+/// `AURAWAVE_VAULT_KEY_SECRET`, or a persistent `0600` owner-only volume seed + `/etc/machine-id`.
+#[cfg(not(windows))]
+fn posix_derive_kek(vault_dir: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let secret_material: Zeroizing<Vec<u8>> = if let Ok(secret_path) =
+        std::env::var("AURAWAVE_VAULT_KEY_SECRET_FILE")
+    {
+        let trimmed = secret_path.trim();
+        if !trimmed.is_empty() {
+            let raw = std::fs::read(trimmed)
+                .map_err(|e| format!("Failed reading AURAWAVE_VAULT_KEY_SECRET_FILE: {}", e))?;
+            Zeroizing::new(raw)
+        } else {
+            Zeroizing::new(Vec::new())
+        }
+    } else if let Ok(env_secret) = std::env::var("AURAWAVE_VAULT_KEY_SECRET") {
+        let trimmed = env_secret.trim().as_bytes().to_vec();
+        Zeroizing::new(trimmed)
+    } else {
+        Zeroizing::new(Vec::new())
+    };
+
+    let seed_bytes: Zeroizing<Vec<u8>> = if !secret_material.is_empty() {
+        secret_material
+    } else {
+        let seed_path = vault_dir.join(".kek.seed");
+        if seed_path.exists() {
+            let existing = std::fs::read(&seed_path)
+                .map_err(|e| format!("Failed reading POSIX KEK seed: {}", e))?;
+            if existing.len() >= 32 {
+                let _ = std::fs::set_permissions(
+                    &seed_path,
+                    std::fs::Permissions::from_mode(0o600),
+                );
+                Zeroizing::new(existing)
+            } else {
+                return Err("Corrupted POSIX KEK seed length".into());
+            }
+        } else {
+            std::fs::create_dir_all(vault_dir).map_err(|e| e.to_string())?;
+            let fresh = Aes256Gcm::generate_key(OsRng);
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&seed_path)
+                .map_err(|e| format!("Failed creating 0600 POSIX KEK seed: {}", e))?;
+            f.write_all(fresh.as_slice()).map_err(|e| e.to_string())?;
+            f.sync_all().map_err(|e| e.to_string())?;
+            Zeroizing::new(fresh.as_slice().to_vec())
+        }
+    };
+
+    let machine_id = std::fs::read("/etc/machine-id").unwrap_or_default();
+    let mut hasher = Sha256::new();
+    hasher.update(b"AuraWave-POSIX-Envelope-KEK-v1:");
+    hasher.update(DPAPI_ENTROPY);
+    hasher.update(&seed_bytes);
+    // Bind to machine-id only when no portable secret was explicitly supplied
+    if std::env::var("AURAWAVE_VAULT_KEY_SECRET").is_err()
+        && std::env::var("AURAWAVE_VAULT_KEY_SECRET_FILE").is_err()
+    {
+        hasher.update(&machine_id);
+    }
+    let digest = hasher.finalize();
+    let mut kek = Zeroizing::new([0u8; 32]);
+    kek.copy_from_slice(&digest);
+    Ok(kek)
+}
+
+#[cfg(not(windows))]
+fn posix_load_or_create_master_key(key_file: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    const MAGIC: &[u8; 4] = b"LNX1";
+
+    let vault_dir = key_file.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(vault_dir).map_err(|e| e.to_string())?;
+    let kek = posix_derive_kek(vault_dir)?;
+    let kek_cipher = Aes256Gcm::new_from_slice(&*kek)
+        .map_err(|_| "Invalid POSIX KEK length".to_string())?;
+
+    if key_file.exists() {
+        if let Ok(sealed) = std::fs::read(key_file) {
+            if sealed.len() > 16 && &sealed[0..4] == MAGIC {
+                let nonce = Nonce::from_slice(&sealed[4..16]);
+                if let Ok(unwrapped) = kek_cipher.decrypt(
+                    nonce,
+                    Payload {
+                        msg: &sealed[16..],
+                        aad: DPAPI_ENTROPY,
+                    },
+                ) {
+                    if unwrapped.len() == 32 {
+                        let _ = std::fs::set_permissions(
+                            key_file,
+                            std::fs::Permissions::from_mode(0o600),
+                        );
+                        let mut key = Zeroizing::new([0u8; 32]);
+                        key.copy_from_slice(&unwrapped);
+                        return Ok(key);
+                    }
+                }
+            }
+        }
+    }
+
+    let generated = Aes256Gcm::generate_key(OsRng);
+    let mut key = Zeroizing::new([0u8; 32]);
+    key.copy_from_slice(generated.as_slice());
+
+    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    let wrapped = kek_cipher
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: &*key,
+                aad: DPAPI_ENTROPY,
+            },
+        )
+        .map_err(|_| "POSIX envelope encryption failed".to_string())?;
+
+    let mut blob = Vec::with_capacity(4 + 12 + wrapped.len());
+    blob.extend_from_slice(MAGIC);
+    blob.extend_from_slice(&nonce);
+    blob.extend_from_slice(&wrapped);
+
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(key_file)
+        .map_err(|e| format!("Failed writing 0600 sealed master key: {}", e))?;
+    f.write_all(&blob).map_err(|e| e.to_string())?;
+    f.sync_all().map_err(|e| e.to_string())?;
 
     Ok(key)
 }
@@ -252,10 +399,21 @@ impl EncryptedMongoVault {
     }
 
     pub fn engine_description(&self) -> &'static str {
-        if self.remote_mongo.is_some() {
-            "MongoDB Hybrid (Official MongoDB Server + Embedded PoloDB BSON) • AES-256-GCM + Windows DPAPI"
-        } else {
-            "Embedded MongoDB (PoloDB BSON Engine) • AES-256-GCM + Windows DPAPI"
+        #[cfg(windows)]
+        {
+            if self.remote_mongo.is_some() {
+                "MongoDB Hybrid (Official MongoDB Server + Embedded PoloDB BSON) • AES-256-GCM + Windows DPAPI"
+            } else {
+                "Embedded MongoDB (PoloDB BSON Engine) • AES-256-GCM + Windows DPAPI"
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            if self.remote_mongo.is_some() {
+                "MongoDB Hybrid (Official MongoDB Server + Embedded PoloDB BSON) • AES-256-GCM + POSIX Envelope KEK (0600)"
+            } else {
+                "Embedded MongoDB (PoloDB BSON Engine) • AES-256-GCM + POSIX Envelope KEK (0600)"
+            }
         }
     }
 
@@ -448,5 +606,36 @@ impl EncryptedMongoVault {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    #[tokio::test]
+    async fn vault_persists_sealed_master_key_and_decrypts_across_reopen() {
+        let dir = std::env::temp_dir().join(format!("aw_vault_test_{}", Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        {
+            let vault1 = EncryptedMongoVault::open(&dir).await.unwrap();
+            vault1
+                .put_encrypted("favorites", &vec!["Nơi Này Có Anh".to_string()])
+                .unwrap();
+            assert!(vault1.verify_all_documents_encrypted());
+            assert!(dir.join("vault").join("master.dpapi").exists());
+        }
+
+        // Reopen on the same directory -> unseals persisted master key (Windows DPAPI or Linux LNX1 Envelope)
+        {
+            let vault2 = EncryptedMongoVault::open(&dir).await.unwrap();
+            let loaded: Vec<String> = vault2.get_decrypted("favorites").unwrap();
+            assert_eq!(loaded, vec!["Nơi Này Có Anh".to_string()]);
+            assert!(vault2.verify_all_documents_encrypted());
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

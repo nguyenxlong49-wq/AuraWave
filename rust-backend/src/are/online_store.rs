@@ -839,4 +839,163 @@ impl DualModeAreStorage {
                 .get(0)),
         }
     }
+
+    /// Loads global aggregated interaction rows across users for online `CollabIndex` (`collab.rs`).
+    pub async fn list_all_interactions(
+        &self,
+        limit: i64,
+    ) -> AreResult<Vec<UserSongInteractionRecord>> {
+        let limit = limit.clamp(1, 50_000);
+        match self {
+            Self::Sqlite(s) => s.with_conn(|c| {
+                let mut stmt = c
+                    .prepare(
+                        "SELECT user_id, song_id, play_count, complete_count, skip_count, replay_count,
+                                liked, disliked, playlist_add_count, max_completion_ratio, implicit_score,
+                                first_interacted_at, last_interacted_at
+                         FROM user_song_interactions
+                         ORDER BY last_interacted_at DESC LIMIT ?1",
+                    )
+                    .map_err(sql_err)?;
+                let rows = stmt
+                    .query_map(params![limit], |row| {
+                        Ok(UserSongInteractionRecord {
+                            user_id: row.get(0)?,
+                            song_id: row.get(1)?,
+                            play_count: row.get(2)?,
+                            complete_count: row.get(3)?,
+                            skip_count: row.get(4)?,
+                            replay_count: row.get(5)?,
+                            liked: row.get::<_, i32>(6)? != 0,
+                            disliked: row.get::<_, i32>(7)? != 0,
+                            playlist_add_count: row.get(8)?,
+                            max_completion_ratio: row.get(9)?,
+                            implicit_score: row.get(10)?,
+                            first_interacted_at: row.get(11)?,
+                            last_interacted_at: row.get(12)?,
+                        })
+                    })
+                    .map_err(sql_err)?;
+                let mut out = Vec::new();
+                for r in rows {
+                    out.push(r.map_err(sql_err)?);
+                }
+                Ok(out)
+            }),
+            Self::Postgres { pg, .. } => {
+                let rows = pg
+                    .query(
+                        "SELECT user_id, song_id, play_count, complete_count, skip_count, replay_count,
+                                liked, disliked, playlist_add_count, max_completion_ratio, implicit_score,
+                                EXTRACT(EPOCH FROM first_interacted_at)::bigint, EXTRACT(EPOCH FROM last_interacted_at)::bigint
+                         FROM user_song_interactions
+                         ORDER BY last_interacted_at DESC LIMIT $1",
+                        &[&limit],
+                    )
+                    .await
+                    .map_err(pg_err)?;
+                Ok(rows
+                    .iter()
+                    .map(|row| UserSongInteractionRecord {
+                        user_id: row.get(0),
+                        song_id: row.get(1),
+                        play_count: row.get(2),
+                        complete_count: row.get(3),
+                        skip_count: row.get(4),
+                        replay_count: row.get(5),
+                        liked: row.get(6),
+                        disliked: row.get(7),
+                        playlist_add_count: row.get(8),
+                        max_completion_ratio: row.get(9),
+                        implicit_score: row.get(10),
+                        first_interacted_at: row.get(11),
+                        last_interacted_at: row.get(12),
+                    })
+                    .collect())
+            }
+        }
+    }
+
+    /// Loads recent `recommendation_logs` across both SQLite and Postgres for `monitoring::summarize_logs`.
+    pub async fn list_recent_recommendation_logs(
+        &self,
+        limit: i64,
+    ) -> AreResult<Vec<RecommendationLogRecord>> {
+        use crate::are::domain::RecommendationSurface;
+        let parse_surf = |s: &str| match s {
+            "similar" => RecommendationSurface::Similar,
+            "daily_mix" => RecommendationSurface::DailyMix,
+            "discover" => RecommendationSurface::Discover,
+            "radio" => RecommendationSurface::Radio,
+            _ => RecommendationSurface::ForYou,
+        };
+        let limit = limit.clamp(1, 10_000);
+        match self {
+            Self::Sqlite(s) => s.with_conn(|c| {
+                let mut stmt = c
+                    .prepare(
+                        "SELECT request_id, user_id, surface, seed_song_id, model_version_id,
+                                candidate_count, returned_song_ids_json, latency_ms, fallback_used, created_at
+                         FROM recommendation_logs
+                         ORDER BY created_at DESC LIMIT ?1",
+                    )
+                    .map_err(sql_err)?;
+                let rows = stmt
+                    .query_map(params![limit], |row| {
+                        let surf_raw: String = row.get(2)?;
+                        let ids_raw: String = row.get(6)?;
+                        Ok(RecommendationLogRecord {
+                            request_id: row.get(0)?,
+                            user_id: row.get(1)?,
+                            surface: parse_surf(&surf_raw),
+                            seed_song_id: row.get(3)?,
+                            model_version_id: row.get(4)?,
+                            candidate_count: row.get(5)?,
+                            returned_song_ids: serde_json::from_str(&ids_raw).unwrap_or_default(),
+                            latency_ms: row.get(7)?,
+                            fallback_used: row.get::<_, i32>(8)? != 0,
+                            created_at: row.get(9)?,
+                        })
+                    })
+                    .map_err(sql_err)?;
+                let mut out = Vec::new();
+                for r in rows {
+                    out.push(r.map_err(sql_err)?);
+                }
+                Ok(out)
+            }),
+            Self::Postgres { pg, .. } => {
+                let rows = pg
+                    .query(
+                        "SELECT request_id, user_id, surface, seed_song_id, model_version_id,
+                                candidate_count, returned_song_ids_json::text, latency_ms, fallback_used,
+                                EXTRACT(EPOCH FROM created_at)::bigint
+                         FROM recommendation_logs
+                         ORDER BY created_at DESC LIMIT $1",
+                        &[&limit],
+                    )
+                    .await
+                    .map_err(pg_err)?;
+                Ok(rows
+                    .iter()
+                    .map(|row| {
+                        let surf_raw: String = row.get(2);
+                        let ids_raw: String = row.get(6);
+                        RecommendationLogRecord {
+                            request_id: row.get(0),
+                            user_id: row.get(1),
+                            surface: parse_surf(&surf_raw),
+                            seed_song_id: row.get(3),
+                            model_version_id: row.get(4),
+                            candidate_count: row.get(5),
+                            returned_song_ids: serde_json::from_str(&ids_raw).unwrap_or_default(),
+                            latency_ms: row.get(7),
+                            fallback_used: row.get(8),
+                            created_at: row.get(9),
+                        }
+                    })
+                    .collect())
+            }
+        }
+    }
 }

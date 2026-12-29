@@ -12,14 +12,17 @@
 //! - `GET  /v1/openapi.json`
 //! - `GET  /v1/internal/catalog-status` (guarded by constant-time `X-ARE-Service-Token`)
 
-use crate::are::content_based::select_diverse_public_tracks;
+use crate::are::collab::CollabIndex;
+use crate::are::context_aware::TimeBucket;
 use crate::are::contracts::{
-    ModelReadinessState, PublicRecommendedTrack, RankingRequestContext,
+    ModelReadinessState, PublicRecommendedTrack, RankingRequestContext, ReasonCode,
+    RetrievalCandidate,
 };
 use crate::are::domain::{
     unix_now_sec, AreError, RecommendationLogRecord, RecommendationSurface, DEFAULT_LOCAL_USER_ID,
 };
 use crate::are::events::IncomingEventPayload;
+use crate::are::monitoring::{summarize_logs, MonitoringConfig};
 use crate::are::openapi::build_openapi_v1_spec;
 use crate::are::profile::validate_identifier;
 use crate::models::{SharedState, TrackMeta};
@@ -128,6 +131,90 @@ pub fn build_v1_router() -> Router<SharedState> {
         .route("/v1/profile/taste", get(v1_get_taste))
         .route("/v1/profile/preferences", put(v1_put_preferences))
         .route("/v1/internal/catalog-status", get(v1_internal_status))
+        .route("/v1/internal/metrics", get(v1_internal_metrics))
+}
+
+/// Unified Phases 3-5-8 Ranking Pipeline:
+/// Enriches `RetrievalCandidate` items with `CollabIndex` scores (when the data-volume gate is open),
+/// scores via `HybridRanker` (LightGBM LTR or surface-weighted baseline with circuit-breaker),
+/// applies `Reranker` (MMR diversity, artist cap, exclusions & `ContentEligibilityService`),
+/// and formats public DTOs with natural Vietnamese explanations.
+async fn execute_hybrid_mmr_pipeline(
+    state: &SharedState,
+    mut candidates: Vec<RetrievalCandidate>,
+    ctx: &RankingRequestContext,
+    seed_song_id: Option<&str>,
+) -> (Vec<PublicRecommendedTrack>, String, bool) {
+    if !candidates.is_empty() {
+        if let Ok(all_inter) = state.are.storage.list_all_interactions(10_000).await {
+            let collab = CollabIndex::from_interactions_default(&all_inter);
+            if collab.gate().ready {
+                let cf_scores: std::collections::HashMap<String, f64> = if let Some(seed_id) = seed_song_id {
+                    let sims = collab.similar_items(seed_id, 120);
+                    let max_s = sims.iter().map(|(_, v)| *v).fold(0.0_f64, f64::max);
+                    sims.into_iter()
+                        .map(|(sid, sc)| {
+                            let norm = if max_s > 0.0 { (sc / max_s).clamp(0.0, 1.0) } else { 0.0 };
+                            (sid, norm)
+                        })
+                        .collect()
+                } else {
+                    collab
+                        .recommend(&ctx.profile.user_id, 150)
+                        .items
+                        .into_iter()
+                        .map(|r| (r.song_id, r.score.clamp(0.0, 1.0)))
+                        .collect()
+                };
+
+                for cand in &mut candidates {
+                    if let Some(&cf) = cf_scores.get(&cand.song.song_id) {
+                        cand.signals.collaborative_score = cf;
+                        if cf >= 0.75 && seed_song_id.is_none() {
+                            cand.primary_reason_code = ReasonCode::CollaborativeListenersAlsoLiked;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let hybrid_out = state.are.hybrid.rank(&candidates, ctx);
+    let reranked = state.are.reranker.rerank(&hybrid_out.ranked, ctx);
+    let mood_label = TimeBucket::from_hour(ctx.local_hour).vietnamese_label();
+
+    let tracks: Vec<PublicRecommendedTrack> = reranked
+        .items
+        .into_iter()
+        .map(|rc| {
+            let c = rc.candidate;
+            let explanation = c.primary_reason_code.to_vietnamese_explanation(
+                &c.primary_artist_name,
+                c.seed_title.as_deref(),
+                Some(mood_label),
+            );
+            PublicRecommendedTrack {
+                song_id: c.song.song_id,
+                video_id: c.provider_track_id,
+                title: c.song.canonical_title,
+                artist: c.primary_artist_name,
+                album: c.song.album_title,
+                duration_sec: c.song.duration_sec,
+                cover_url: c.song.cover_url,
+                verified: c.primary_artist_verified,
+                eligibility_status: c.song.eligibility_status,
+                explanation,
+            }
+        })
+        .collect();
+
+    let model_ver = hybrid_out
+        .model_version_id
+        .unwrap_or_else(|| "mdl_hybrid_weighted_1_0_0".to_string());
+    // When no LightGBM model is configured, weighted baseline is the primary model (not an error fallback);
+    // `degraded_fallback` is true only when a configured LightGBM model tripped/failed!
+    let degraded_fallback = state.are.hybrid.has_lgbm_model() && hybrid_out.fallback_used;
+    (tracks, model_ver, degraded_fallback)
 }
 
 fn resolve_hour(hour: Option<u32>) -> u32 {
@@ -368,7 +455,8 @@ async fn v1_rec_for_you(
         Err(e) => return are_err_to_response(e),
     };
     let cand_count = candidates.len();
-    let tracks = select_diverse_public_tracks(candidates, &ctx);
+    let (tracks, model_ver, degraded_fb) =
+        execute_hybrid_mmr_pipeline(&state, candidates, &ctx, None).await;
 
     // Build "Because You Listened" shelf from user's top positive interaction
     let because_you_listened = build_because_you_listened_shelf(
@@ -383,22 +471,20 @@ async fn v1_rec_for_you(
     let recommended_artists = build_recommended_artists(&state, &user_id, &tracks).await;
 
     let latency_ms = started.elapsed().as_millis() as i32;
-    let _ = state
-        .are
-        .storage
-        .log_recommendation(&RecommendationLogRecord {
-            request_id: request_id.clone(),
-            user_id: user_id.clone(),
-            surface: RecommendationSurface::ForYou,
-            seed_song_id: because_you_listened.as_ref().map(|b| b.seed_song_id.clone()),
-            model_version_id: Some("mdl_hybrid_weighted_1_0_0".into()),
-            candidate_count: cand_count as i32,
-            returned_song_ids: tracks.iter().map(|t| t.song_id.clone()).collect(),
-            latency_ms,
-            fallback_used: false,
-            created_at: unix_now_sec(),
-        })
-        .await;
+    let log_rec = RecommendationLogRecord {
+        request_id: request_id.clone(),
+        user_id: user_id.clone(),
+        surface: RecommendationSurface::ForYou,
+        seed_song_id: because_you_listened.as_ref().map(|b| b.seed_song_id.clone()),
+        model_version_id: Some(model_ver),
+        candidate_count: cand_count as i32,
+        returned_song_ids: tracks.iter().map(|t| t.song_id.clone()).collect(),
+        latency_ms,
+        fallback_used: degraded_fb,
+        created_at: unix_now_sec(),
+    };
+    state.are.telemetry.record(&log_rec);
+    let _ = state.are.storage.log_recommendation(&log_rec).await;
 
     let resp_payload = RecommendationBatchResponse {
         ok: true,
@@ -417,7 +503,7 @@ async fn v1_rec_for_you(
         tracks,
         because_you_listened,
         recommended_artists,
-        fallback_used: false,
+        fallback_used: degraded_fb,
     };
 
     if let Ok(ser) = serde_json::to_string(&resp_payload) {
@@ -457,7 +543,8 @@ async fn build_because_you_listened_shelf(
         .retrieve_similar_to_song(&best_inter.song_id, &sim_ctx, session)
         .await
         .ok()?;
-    let tracks = select_diverse_public_tracks(cands, &sim_ctx);
+    let (tracks, _, _) =
+        execute_hybrid_mmr_pipeline(state, cands, &sim_ctx, Some(&seed.song.song_id)).await;
     if tracks.is_empty() {
         return None;
     }
@@ -629,25 +716,24 @@ async fn serve_taste_surface(
         Err(e) => return are_err_to_response(e),
     };
     let cand_count = candidates.len();
-    let tracks = select_diverse_public_tracks(candidates, &ctx);
+    let (tracks, model_ver, degraded_fb) =
+        execute_hybrid_mmr_pipeline(&state, candidates, &ctx, None).await;
     let latency_ms = started.elapsed().as_millis() as i32;
 
-    let _ = state
-        .are
-        .storage
-        .log_recommendation(&RecommendationLogRecord {
-            request_id: request_id.clone(),
-            user_id,
-            surface,
-            seed_song_id: None,
-            model_version_id: Some("mdl_hybrid_weighted_1_0_0".into()),
-            candidate_count: cand_count as i32,
-            returned_song_ids: tracks.iter().map(|t| t.song_id.clone()).collect(),
-            latency_ms,
-            fallback_used: false,
-            created_at: unix_now_sec(),
-        })
-        .await;
+    let log_rec = RecommendationLogRecord {
+        request_id: request_id.clone(),
+        user_id,
+        surface,
+        seed_song_id: None,
+        model_version_id: Some(model_ver),
+        candidate_count: cand_count as i32,
+        returned_song_ids: tracks.iter().map(|t| t.song_id.clone()).collect(),
+        latency_ms,
+        fallback_used: degraded_fb,
+        created_at: unix_now_sec(),
+    };
+    state.are.telemetry.record(&log_rec);
+    let _ = state.are.storage.log_recommendation(&log_rec).await;
 
     let resp_payload = RecommendationBatchResponse {
         ok: true,
@@ -666,7 +752,7 @@ async fn serve_taste_surface(
         tracks,
         because_you_listened: None,
         recommended_artists: Vec::new(),
-        fallback_used: false,
+        fallback_used: degraded_fb,
     };
 
     if let Ok(ser) = serde_json::to_string(&resp_payload) {
@@ -816,25 +902,24 @@ async fn serve_seed_surface(
     };
 
     let cand_count = candidates.len();
-    let tracks = select_diverse_public_tracks(candidates, &ctx);
+    let (tracks, model_ver, degraded_fb) =
+        execute_hybrid_mmr_pipeline(&state, candidates, &ctx, Some(&seed_rel.song.song_id)).await;
     let latency_ms = started.elapsed().as_millis() as i32;
 
-    let _ = state
-        .are
-        .storage
-        .log_recommendation(&RecommendationLogRecord {
-            request_id: request_id.clone(),
-            user_id,
-            surface,
-            seed_song_id: Some(seed_rel.song.song_id.clone()),
-            model_version_id: Some("mdl_hybrid_weighted_1_0_0".into()),
-            candidate_count: cand_count as i32,
-            returned_song_ids: tracks.iter().map(|t| t.song_id.clone()).collect(),
-            latency_ms,
-            fallback_used: false,
-            created_at: unix_now_sec(),
-        })
-        .await;
+    let log_rec = RecommendationLogRecord {
+        request_id: request_id.clone(),
+        user_id,
+        surface,
+        seed_song_id: Some(seed_rel.song.song_id.clone()),
+        model_version_id: Some(model_ver),
+        candidate_count: cand_count as i32,
+        returned_song_ids: tracks.iter().map(|t| t.song_id.clone()).collect(),
+        latency_ms,
+        fallback_used: degraded_fb,
+        created_at: unix_now_sec(),
+    };
+    state.are.telemetry.record(&log_rec);
+    let _ = state.are.storage.log_recommendation(&log_rec).await;
 
     let (title, subtitle) = if surface == RecommendationSurface::Radio {
         (
@@ -871,7 +956,7 @@ async fn serve_seed_surface(
         tracks,
         because_you_listened: None,
         recommended_artists: Vec::new(),
-        fallback_used: false,
+        fallback_used: degraded_fb,
     };
 
     with_rate_header(Json(resp_payload).into_response(), remaining)
@@ -1119,12 +1204,51 @@ async fn v1_internal_status(State(state): State<SharedState>, headers: HeaderMap
             "lastLatencyMs": state.are.ytmusic_provider.health().last_latency_ms
         },
         "eventPipeline": state.are.events.stats(),
+        "hybridBreaker": state.are.hybrid.breaker_stats(),
+        "liveTelemetry": state.are.telemetry.snapshot(),
         "tableCounts": counts,
         "modelReadiness": {
             "contentCosine128d": ModelReadinessState::ActiveProduction,
             "collaborativeFiltering": cf_state,
             "deepTwoTower128d": dl_state
         }
+    }))
+    .into_response()
+}
+
+async fn v1_internal_metrics(State(state): State<SharedState>, headers: HeaderMap) -> Response {
+    if !verify_service_token_header(&headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "ok": false,
+                "error": "Unauthorized internal ML metrics call (X-ARE-Service-Token required)"
+            })),
+        )
+            .into_response();
+    }
+
+    let recent_logs = state
+        .are
+        .storage
+        .list_recent_recommendation_logs(2_000)
+        .await
+        .unwrap_or_default();
+    let report = summarize_logs(&recent_logs, &MonitoringConfig::default());
+    let all_inter = state
+        .are
+        .storage
+        .list_all_interactions(10_000)
+        .await
+        .unwrap_or_default();
+    let collab_gate = CollabIndex::from_interactions_default(&all_inter).gate().clone();
+
+    Json(json!({
+        "ok": true,
+        "liveTelemetry": state.are.telemetry.snapshot(),
+        "hybridBreaker": state.are.hybrid.breaker_stats(),
+        "collabGate": collab_gate,
+        "logReport": report
     }))
     .into_response()
 }
@@ -1325,6 +1449,16 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(int_ok.status(), StatusCode::OK);
+
+        let met_ok = client
+            .get(format!("{}/v1/internal/metrics", base))
+            .header("X-ARE-Service-Token", "svc_secret_token_for_ml_pipeline_2026")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(met_ok.status(), StatusCode::OK);
+        let met_json: Value = met_ok.json().await.unwrap();
+        assert!(met_json["liveTelemetry"]["requestsTotal"].as_u64().unwrap_or(0) >= 4);
 
         // 8. Latency Load Benchmark (30 sequential HTTP requests -> compute P50 / P95 / P99 < 25ms)
         let mut latencies_us = Vec::with_capacity(30);
