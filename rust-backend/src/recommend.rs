@@ -66,6 +66,9 @@ fn push_seed_track(profile: &mut TasteProfile, track: TrackMeta) {
 }
 
 pub async fn record_taste_event(state: &SharedState, payload: TasteEventPayload) {
+    // Forward legacy UI events asynchronously into ARE EventCollectionService (Phase 2 Bridge)
+    state.are.events.bridge_legacy_taste_event(&payload);
+
     let mut taste = state.taste.write().await;
 
     match payload.event_type.as_str() {

@@ -162,10 +162,11 @@ async fn owasp_masvs_guard(
     }
 
     let path = req.uri().path().to_string();
-    let is_api = path.starts_with("/api/");
-    let is_public_health = path == "/api/health";
+    let is_v1_internal = path.starts_with("/v1/internal/");
+    let is_protected_client_api = (path.starts_with("/api/") && path != "/api/health")
+        || (path.starts_with("/v1/") && path != "/v1/openapi.json" && !is_v1_internal);
 
-    if is_api && !is_public_health && !state.session_token.is_empty() {
+    if is_protected_client_api && !state.session_token.is_empty() {
         let header_tok = req
             .headers()
             .get("X-AuraWave-Token")
@@ -223,6 +224,7 @@ async fn owasp_masvs_guard(
         || path == "/api/recommendations"
         || path == "/api/cache"
         || path == "/api/security/audit"
+        || (path.starts_with("/v1/") && path != "/v1/openapi.json")
     {
         headers.insert(
             header::CACHE_CONTROL,
@@ -432,6 +434,21 @@ async fn api_home(State(state): State<SharedState>) -> impl IntoResponse {
         }
     }
 
+    // Non-blocking background catalog ingestion into ARE 14-table database
+    {
+        let st_are = state.clone();
+        let all_home_tracks: Vec<TrackMeta> = sections
+            .iter()
+            .flat_map(|s| s.tracks.iter().cloned())
+            .collect();
+        tokio::spawn(async move {
+            st_are
+                .are
+                .ingest_tracks_with_embeddings(&all_home_tracks, "ytmusic")
+                .await;
+        });
+    }
+
     *state.home_cache.write().await = Some(HomeCacheEntry {
         sections: sections.clone(),
         created_at: Instant::now(),
@@ -511,6 +528,16 @@ async fn api_search(
         let ar = first.artist.clone();
         tokio::spawn(async move {
             stream::prewarm_track(st, vid, ti, ar).await;
+        });
+    }
+    if !tracks.is_empty() {
+        let st_are = state.clone();
+        let to_ingest: Vec<TrackMeta> = tracks.iter().take(15).cloned().collect();
+        tokio::spawn(async move {
+            st_are
+                .are
+                .ingest_tracks_with_embeddings(&to_ingest, "ytmusic")
+                .await;
         });
     }
     Json(json!({ "tracks": tracks, "filter": report }))
@@ -917,11 +944,18 @@ async fn main() {
                 || s == "http://127.0.0.1:5173"
                 || s == "http://localhost:5173"
         }))
-        .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
         .allow_headers([
             header::CONTENT_TYPE,
             header::RANGE,
             header::HeaderName::from_static("x-aurawave-token"),
+            header::HeaderName::from_static("x-are-service-token"),
         ])
         .expose_headers([
             header::CONTENT_LENGTH,
@@ -950,6 +984,7 @@ async fn main() {
         .route("/api/lyrics", get(api_lyrics))
         .route("/api/taste/event", post(api_taste_event))
         .route("/api/recommendations", get(api_recommendations))
+        .merge(are::api::build_v1_router())
         .fallback_service(ServeDir::new(static_dir))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .layer(middleware::from_fn_with_state(

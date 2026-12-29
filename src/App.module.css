@@ -607,3 +607,98 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+/* ---------- ARE v1 Recommended Artists & Radio Pills (Liquid Glass Minimal v3.0) ---------- */
+.artistGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 12px;
+}
+
+.artistGlassCard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-glass-whisper);
+  border: var(--border-glass);
+  backdrop-filter: var(--blur-whisper);
+  -webkit-backdrop-filter: var(--blur-whisper);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-out), background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.artistGlassCard:hover {
+  transform: translateY(-2px);
+  background: var(--color-glass-elevated);
+  border-color: var(--color-border-strong);
+}
+
+.artistAvatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+
+.artistAvatarFallback {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-accent-subtle);
+  border: 1px solid var(--color-border-accent);
+  color: var(--color-accent-primary);
+  font-size: 16px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.artistCardBody {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.artistCardName {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.artistCardReason {
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.areSurfaceState {
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  background: var(--color-glass-whisper);
+  border: var(--border-glass);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}

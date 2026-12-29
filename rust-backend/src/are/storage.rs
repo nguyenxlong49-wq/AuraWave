@@ -152,6 +152,19 @@ pub struct SqliteAreStorage {
 }
 
 impl SqliteAreStorage {
+    /// Scoped access to the guarded connection for Opus 5.5 online query modules
+    /// (`are::online_store`). All callers MUST use parameterized SQL only.
+    pub(crate) fn with_conn<T>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> AreResult<T>,
+    ) -> AreResult<T> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|_| AreError::Storage("SQLite mutex poisoned".into()))?;
+        f(&mut conn)
+    }
+
     pub fn open_file(path: &Path) -> AreResult<Self> {
         let conn = Connection::open(path)
             .map_err(|e| AreError::Storage(format!("SQLite open failed: {}", e)))?;
@@ -897,6 +910,19 @@ async fn pg_record_event_idempotent(
     .await
     .map_err(|e| AreError::Storage(e.to_string()))?;
 
+    // Privacy opt-out: never persist behavioral telemetry for opted-out users
+    let opted_out: bool = pg
+        .query_one(
+            "SELECT privacy_opt_out FROM user_profiles WHERE user_id = $1",
+            &[&ev.user_id],
+        )
+        .await
+        .map(|r| r.get(0))
+        .map_err(|e| AreError::Storage(e.to_string()))?;
+    if opted_out {
+        return Ok(false);
+    }
+
     let ev_type = ev.event_type.as_str();
     let plat = ev.source_platform.as_str();
     let rows = pg
@@ -923,7 +949,84 @@ async fn pg_record_event_idempotent(
         .await
         .map_err(|e| AreError::Storage(e.to_string()))?;
 
-    Ok(rows > 0)
+    if rows == 0 {
+        return Ok(false);
+    }
+
+    let _ = pg
+        .execute(
+            "UPDATE user_profiles SET total_events = total_events + 1, updated_at = NOW() WHERE user_id = $1",
+            &[&ev.user_id],
+        )
+        .await;
+
+    // Incremental implicit-feedback matrix update (parity with SQLite mode)
+    if let Some(ref song_id) = ev.song_id {
+        let ratio = if ev.song_duration_sec > 1.0 {
+            (ev.playback_position_sec / ev.song_duration_sec).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (d_play, d_comp, d_skip, d_rep, d_pl, score_delta): (i32, i32, i32, i32, i32, f64) =
+            match ev.event_type {
+                EventType::Play => (1, 0, 0, 0, 0, 1.0),
+                EventType::PlaybackProgress => (0, 0, 0, 0, 0, if ratio >= 0.5 { 0.5 } else { 0.1 }),
+                EventType::Complete => (0, 1, 0, 0, 0, 2.2),
+                EventType::Skip => (0, 0, 1, 0, 0, if ev.playback_position_sec < 20.0 { -1.2 } else { -0.2 }),
+                EventType::Replay => (0, 0, 0, 1, 0, 3.0),
+                EventType::Like => (0, 0, 0, 0, 0, 4.0),
+                EventType::Dislike => (0, 0, 0, 0, 0, -4.5),
+                EventType::AddToPlaylist => (0, 0, 0, 0, 1, 3.2),
+                EventType::RemoveFromPlaylist => (0, 0, 0, 0, -1, -1.0),
+                EventType::Search => (0, 0, 0, 0, 0, 0.0),
+            };
+        let set_liked: Option<bool> = match ev.event_type {
+            EventType::Like => Some(true),
+            EventType::Dislike => Some(false),
+            _ => None,
+        };
+        let set_disliked: Option<bool> = match ev.event_type {
+            EventType::Dislike => Some(true),
+            EventType::Like => Some(false),
+            _ => None,
+        };
+        pg.execute(
+            "INSERT INTO user_song_interactions
+             (user_id, song_id, play_count, complete_count, skip_count, replay_count, liked, disliked,
+              playlist_add_count, max_completion_ratio, implicit_score, first_interacted_at, last_interacted_at)
+             VALUES ($1, $2, $3, $4, $5, $6, COALESCE($11, FALSE), COALESCE($12, FALSE), GREATEST(0, $7),
+                     $8, $9, TO_TIMESTAMP($10::double precision), TO_TIMESTAMP($10::double precision))
+             ON CONFLICT (user_id, song_id) DO UPDATE SET
+               play_count = user_song_interactions.play_count + $3,
+               complete_count = user_song_interactions.complete_count + $4,
+               skip_count = user_song_interactions.skip_count + $5,
+               replay_count = user_song_interactions.replay_count + $6,
+               liked = COALESCE($11, user_song_interactions.liked),
+               disliked = COALESCE($12, user_song_interactions.disliked),
+               playlist_add_count = GREATEST(0, user_song_interactions.playlist_add_count + $7),
+               max_completion_ratio = GREATEST(user_song_interactions.max_completion_ratio, $8),
+               implicit_score = GREATEST(-10.0, LEAST(25.0, user_song_interactions.implicit_score + $9)),
+               last_interacted_at = TO_TIMESTAMP($10::double precision)",
+            &[
+                &ev.user_id,
+                song_id,
+                &d_play,
+                &d_comp,
+                &d_skip,
+                &d_rep,
+                &d_pl,
+                &ratio,
+                &score_delta,
+                &(ev.occurred_at as f64),
+                &set_liked,
+                &set_disliked,
+            ],
+        )
+        .await
+        .map_err(|e| AreError::Storage(format!("interaction upsert failed: {}", e)))?;
+    }
+
+    Ok(true)
 }
 
 async fn pg_table_counts(pg: &tokio_postgres::Client) -> AreResult<HashMap<String, i64>> {

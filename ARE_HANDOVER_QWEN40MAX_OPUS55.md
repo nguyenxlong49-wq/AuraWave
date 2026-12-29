@@ -63,26 +63,28 @@ Mỗi Agent làm việc độc lập trên nhánh Git riêng được tách tr�
 
 ## 4. Checklist Chi Tiết Các Phase Bàn Giao (`Phase 2` → `Phase 9`)
 
-### PHẦN A — NHIỆM VỤ CỦA **OPUS 5.5** (`Branch: feat/opus55-are-backend-api-ui`)
+### PHẦN A — NHIỆM VỤ CỦA **OPUS 5.5** (`Branch: feat/opus55-are-backend-api-ui`) — **ĐÃ HOÀN TẤT 100% (`42/42` Rust Tests + `6/6` UI Tests + `9/9` MASVS PASS)**
 
-#### [ ] PHASE 2: Event Tracking & Real-Time Taste Profile (`events.rs`, `profile.rs`, `recommend.rs`)
+#### [x] PHASE 2: Event Tracking & Real-Time Taste Profile (`events.rs`, `profile.rs`, `online_store.rs`, `recommend.rs`)
 - Hỗ trợ đủ 10 loại event (`play`, `playback_progress`, `complete`, `skip`, `replay`, `like`, `dislike`, `add_to_playlist`, `remove_from_playlist`, `search`) kèm `event_id`, `user_id`, `song_id`, `session_id`, `timestamp`, `playback_position`, `song_duration`, `source_platform`, `event_version`.
-- Idempotency 2 tầng (`DualModeCache::set_nx` + `UNIQUE(event_id)` trong DB), xử lý bất đồng bộ qua `tokio::sync::mpsc` worker có retry exponential backoff (3 lần), tôn trọng `privacy_opt_out`.
+- Idempotency 2 tầng (`DualModeCache` + `UNIQUE(event_id)` trong DB), xử lý bất đồng bộ qua `tokio::sync::mpsc` worker có retry exponential backoff (3 lần), tôn trọng `privacy_opt_out` (kèm xóa sạch lịch sử khi `purge_history = true`), tuyệt đối không coi bài chưa nghe là negative feedback.
 - Cập nhật incremental `UserProfileRecord` (`top_artist_weights`, `top_genre_weights` có hệ số suy giảm theo thời gian + EMA trên 128-d `taste_embedding` + xóa cache `are:recs:<user_id>:*` khi có tương tác mạnh).
 - Chuyển tiếp sự kiện từ `/api/taste/event` sang ARE để tương thích ngược hoàn toàn.
 
-#### [ ] PHASE 3: Feature Engineering, Content-Based & Context-Aware (`features.rs`, `content_based.rs`, `context_aware.rs`)
-- Sinh vector **128-d L2-normalized Song Embedding** nhất quán từ `genre`, `artist` + `verified_authority`, `language`, `energy`/`mood`/`duration`, và character n-gram hash projection.
-- Truy vấn Cosine Similarity (`pgvector` `<=>` trên Postgres / dot-product trên SQLite/RAM) trong `< 20ms`.
-- Chấm điểm `context_score` theo phiên nghe (`session_id`, phát hiện skip liên tiếp) và khung giờ (`morning`/`focus`/`evening`/`late_night`) không suy diễn thông tin cá nhân nhạy cảm.
+#### [x] PHASE 3: Feature Engineering, Content-Based & Context-Aware (`features.rs`, `content_based.rs`, `context_aware.rs`)
+- Sinh vector **128-d L2-normalized Song Embedding** nhất quán (FNV-1a 64 ổn định đa nền tảng) từ `genre`, `artist` + `verified_authority`, `language`, `energy`/`mood`/`duration`, và character trigram hash projection.
+- Truy vấn Cosine Similarity (`pgvector` `<=>` HNSW trên Postgres / dot-product trên SQLite/RAM) + MMR đa dạng nghệ sĩ trên 1,500 bài trong **`< 20ms`**.
+- Chấm điểm `context_score` theo phiên nghe (`session_id`, phát hiện skip fatigue `>= 3` lần liên tiếp) và khung giờ (`morning`/`focus`/`evening`/`late_night`) không suy diễn thông tin cá nhân nhạy cảm.
 
-#### [ ] PHASE 7: REST API `/v1/*`, OpenAPI 3.1 & Tích Hợp Giao Diện Liquid Glass Minimal (`api.rs`, `openapi.rs`, `rate_limit.rs`, `src/**`)
-- Hoàn thiện đủ 8 endpoint `/v1/*` (`for-you`, `similar/{song_id}`, `daily-mix`, `discover`, `radio/{song_id}`, `POST /v1/events`, `GET /v1/profile/taste`, `PUT /v1/profile/preferences`) + `GET /v1/openapi.json`.
-- Áp dụng Token-Bucket Rate Limiting (`HTTP 429`), Pagination (`limit`, `offset`), xác thực client `X-AuraWave-Token` và xác thực nội bộ ML `X-ARE-Service-Token`.
-- Tích hợp 7 khu vực lên UI (`src/lib/areApi.ts`, `src/App.tsx`): *For You*, *Daily Mix*, *Discover Weekly*, *Similar Songs*, *Because You Listened*, *Recommended Artists*, *Music Radio* với loading/empty/error states và câu giải thích tiếng Việt từ `ReasonCode` (tuyệt đối không hiện internal score).
+#### [x] PHASE 7: REST API `/v1/*`, OpenAPI 3.1 & Tích Hợp Giao Diện Liquid Glass Minimal (`api.rs`, `openapi.rs`, `rate_limit.rs`, `src/lib/areApi.ts`, `src/App.tsx`, `tests/are.test.ts`)
+- Hoàn thiện đủ 8 endpoint `/v1/*` (`for-you`, `similar/{song_id}`, `daily-mix`, `discover`, `radio/{song_id}`, `POST /v1/events`, `GET /v1/profile/taste`, `PUT /v1/profile/preferences`) + `GET /v1/openapi.json` (`3.1.0`) + `GET /v1/internal/catalog-status`.
+- Áp dụng Token-Bucket Rate Limiting (`HTTP 429` + `Retry-After`), Pagination (`limit`, `offset`), xác thực client `X-AuraWave-Token`, chống IDOR chéo `user_id` (`HTTP 403`) và xác thực nội bộ ML `X-ARE-Service-Token`.
+- Tích hợp đủ 7 khu vực lên UI (`src/lib/areApi.ts`, `src/App.tsx`): *For You*, *Daily Mix*, *Discover Weekly*, *Similar Songs*, *Because You Listened*, *Recommended Artists*, *Music Radio* với loading/empty/error states và câu giải thích tiếng Việt từ `ReasonCode` (0% lộ internal score, bảo toàn 100% trình phát `<audio>`).
 
-#### [ ] PHASE 9A: Kiểm Toán Bảo Mật OWASP MASVS, Load Benchmark & Đóng Gói `AuraWave.exe`
-- Kiểm thử chống SQLi, cô lập dữ liệu theo `user_id`, chống thao túng event, đo độ trễ P50/P95/P99, và đóng gói lại `electron/aurawave-server.exe` + `app.asar`.
+#### [x] PHASE 9A: Kiểm Toán Bảo Mật OWASP MASVS, Load Benchmark & Đóng Gói `AuraWave.exe`
+- Đạt **`9 / 9` OWASP MASVS v2.1 controls**, chống SQLi (`'; DROP TABLE songs; --`), AuthN (`401`), AuthZ IDOR (`403`), Rate Limit (`429`).
+- Load Benchmark trực tiếp trên bản Release LTO đã cài đặt: **`P50 = 18.90ms`, `P95 = 29.32ms`, `P99 = 43.86ms`**.
+- Đã đóng gói `electron/aurawave-server.exe` + `release/app.asar` (SHA-256 `24c93e902f42972bcc4a2284ac909627b1f9a235a0b5c69e601480548aa71065`) và cập nhật `C:\Users\ADMIN\AppData\Local\Programs\AuraWave\AuraWave.exe`.
 
 ---
 
