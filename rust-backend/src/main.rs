@@ -3,6 +3,7 @@ mod logger;
 mod lyrics;
 mod models;
 mod recommend;
+mod spotify_charts;
 mod stream;
 mod track_filter;
 mod vault;
@@ -457,13 +458,38 @@ async fn api_home(State(state): State<SharedState>) -> impl IntoResponse {
     Json(json!({ "sections": sections }))
 }
 
-async fn api_charts(State(state): State<SharedState>) -> Response {
-    let tracks = tokio::time::timeout(Duration::from_secs(15), ytmusic::regional_chart(&state))
-        .await.unwrap_or_default();
+#[derive(Deserialize)]
+struct ChartsQuery {
+    source: Option<String>,
+    refresh: Option<bool>,
+}
+
+async fn api_charts(
+    State(state): State<SharedState>,
+    Query(q): Query<ChartsQuery>,
+) -> Response {
+    let requested = spotify_charts::ChartSource::from_param(q.source.as_deref());
+    let force_refresh = q.refresh.unwrap_or(false);
+    let (actual_source, tracks) = tokio::time::timeout(
+        Duration::from_secs(20),
+        spotify_charts::fetch_chart_tracks(&state, requested, force_refresh),
+    )
+    .await
+    .unwrap_or((requested, Vec::new()));
+
     if tracks.is_empty() {
-        return (StatusCode::BAD_GATEWAY, Json(json!({ "error": "Chart unavailable" }))).into_response();
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "error": "Chart unavailable", "source": requested.as_str() })),
+        )
+            .into_response();
     }
-    Json(json!({ "tracks": tracks })).into_response()
+    Json(json!({
+        "source": actual_source.as_str(),
+        "title": actual_source.title(),
+        "tracks": tracks
+    }))
+    .into_response()
 }
 
 async fn api_download(State(state): State<SharedState>, Json(track): Json<TrackMeta>) -> Response {

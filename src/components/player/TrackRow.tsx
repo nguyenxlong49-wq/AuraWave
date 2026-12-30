@@ -18,6 +18,44 @@ interface TrackRowProps {
   onToggleLike: (track: Track) => void;
 }
 
+function formatDailyStreams(n: number): string {
+  return n.toLocaleString('en-US');
+}
+
+function formatCompactStreams(n: number): string {
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toString();
+}
+
+function renderRankDelta(delta?: string): React.ReactNode {
+  if (!delta) return null;
+  const t = delta.trim();
+  if (!t) return null;
+  if (t === 'NEW') {
+    return <span className={`${styles.rankDelta} ${styles.rankNew}`}>NEW</span>;
+  }
+  if (t === 'RE') {
+    return <span className={`${styles.rankDelta} ${styles.rankRe}`}>RE</span>;
+  }
+  if (t.startsWith('+')) {
+    return (
+      <span className={`${styles.rankDelta} ${styles.rankUp}`}>
+        ▲{t.slice(1)}
+      </span>
+    );
+  }
+  if (t.startsWith('-')) {
+    return (
+      <span className={`${styles.rankDelta} ${styles.rankDown}`}>
+        ▼{t.slice(1)}
+      </span>
+    );
+  }
+  return <span className={`${styles.rankDelta} ${styles.rankSame}`}>–</span>;
+}
+
 export const TrackRow: React.FC<TrackRowProps> = ({
   index,
   track,
@@ -54,13 +92,16 @@ export const TrackRow: React.FC<TrackRowProps> = ({
           </span>
         ) : (
           <>
-            <span
-              className={`${styles.indexNum} ${
-                isCurrent ? styles.activeIndex : ''
-              }`}
-            >
-              {index + 1}
-            </span>
+            <div className={styles.rankStack}>
+              <span
+                className={`${styles.indexNum} ${
+                  isCurrent ? styles.activeIndex : ''
+                }`}
+              >
+                {track.chartRank ?? index + 1}
+              </span>
+              {renderRankDelta(track.rankChange)}
+            </div>
             <span className={styles.playHoverIcon}>
               {isCurrent && isPlaying ? (
                 <Pause size={15} fill="currentColor" />
@@ -104,8 +145,33 @@ export const TrackRow: React.FC<TrackRowProps> = ({
         </div>
       </div>
 
-      <div className={styles.album} title={track.album}>
-        {track.album}
+      <div
+        className={styles.album}
+        title={
+          track.dailyStreams
+            ? `${formatDailyStreams(track.dailyStreams)} lượt nghe/ngày trên Spotify${
+                track.totalStreams
+                  ? ` • Tổng ${formatDailyStreams(track.totalStreams)} lượt nghe`
+                  : ''
+              }`
+            : track.album
+        }
+      >
+        {track.dailyStreams ? (
+          <div className={styles.streamCell}>
+            <span className={styles.streamDaily}>
+              <span className={styles.spotifyDot} aria-hidden="true" />
+              {formatDailyStreams(track.dailyStreams)} / ngày
+            </span>
+            {track.totalStreams ? (
+              <span className={styles.streamTotal}>
+                Tổng {formatCompactStreams(track.totalStreams)} lượt nghe
+              </span>
+            ) : null}
+          </div>
+        ) : (
+          track.album
+        )}
       </div>
 
       <div className={styles.actions}>

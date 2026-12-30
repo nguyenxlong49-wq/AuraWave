@@ -65,7 +65,11 @@ data class Track(
     val durationSec: Int,
     val coverUrl: String,
     val isCachedOffline: Boolean,
-    val isVerified: Boolean = false
+    val isVerified: Boolean = false,
+    val chartRank: Int? = null,
+    val rankChange: String? = null,
+    val dailyStreams: Long? = null,
+    val totalStreams: Long? = null
 )
 data class LyricLine(val timeSec: Double, val text: String)
 data class TasteSection(val title: String, val tracks: List<Track>)
@@ -98,6 +102,8 @@ data class ScreenState(
     val search: SearchSuggestionState = SearchSuggestionState(),
     val vault: VaultSummary = VaultSummary(emptyList(), emptyList(), emptyList()),
     val trendingVn: List<Track> = emptyList(),
+    val chartSource: String = "spotify-vn",
+    val chartLoading: Boolean = false,
     val taste: List<Track> = emptyList(),
     val smartPlaylists: List<SmartPlaylistUi> = emptyList(),
     val smartRefreshing: Boolean = false,
@@ -124,6 +130,16 @@ interface ScreenActions {
     fun installUpdate() {}
     fun dismissUpdate() {}
     fun refreshSmartPlaylists() {}
+    fun selectChartSource(sourceId: String, forceRefresh: Boolean = false) {}
+}
+
+private fun formatSpotifyStreams(n: Long): String {
+    return when {
+        n >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.2fB", n / 1_000_000_000.0)
+        n >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000.0)
+        n >= 1_000L -> String.format(java.util.Locale.US, "%,d", n)
+        else -> n.toString()
+    }
 }
 
 private enum class Page { HOME, PLAYER, LYRICS, SEARCH, LIBRARY, SMART_PLAYLIST }
@@ -529,23 +545,65 @@ private fun HomeView(
             }
         }
 
-        // Vietnam Top 20 Header
+        // Spotify & YouTube Streaming Charts Header + Source Switcher
         item {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Top 20 Thịnh hành VN", color = T.Pearl, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("Chỉ bản gốc", color = T.Mint, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        when (state.chartSource) {
+                            "spotify-global" -> "BXH Lượt Nghe Spotify Global"
+                            "ytmusic-vn" -> "Top 20 YouTube Music VN"
+                            else -> "BXH Lượt Nghe Spotify VN"
+                        },
+                        color = T.Pearl,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        if (state.chartSource.startsWith("spotify")) "Lượt stream/ngày" else "Chỉ bản gốc",
+                        color = T.Mint,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "spotify-vn" to "Spotify VN",
+                        "spotify-global" to "Spotify Global",
+                        "ytmusic-vn" to "YouTube VN"
+                    ).forEach { (srcId, label) ->
+                        GlassChip(label, state.chartSource == srcId) {
+                            actions.selectChartSource(srcId, false)
+                        }
+                    }
+                    GlassChip(if (state.chartLoading) "Đang tải..." else "Làm mới", false) {
+                        actions.selectChartSource(state.chartSource, true)
+                    }
+                }
             }
         }
 
-        if (state.trendingVn.isEmpty()) {
-            item { Text("Đang tải bảng xếp hạng YouTube Music...", color = T.Slate, fontSize = 13.sp) }
+        if (state.chartLoading || state.trendingVn.isEmpty()) {
+            item {
+                Text(
+                    if (state.chartSource.startsWith("spotify"))
+                        "Đang đồng bộ bảng xếp hạng lượt nghe Spotify..."
+                    else
+                        "Đang tải bảng xếp hạng YouTube Music...",
+                    color = T.Slate,
+                    fontSize = 13.sp
+                )
+            }
         } else {
-            itemsIndexed(state.trendingVn.take(20), key = { _, t -> "chart-${t.videoId}" }) { idx, track ->
-                val rank = (idx + 1).toString().padStart(2, '0')
+            itemsIndexed(state.trendingVn.take(20), key = { _, t -> "chart-${state.chartSource}-${t.videoId}" }) { idx, track ->
+                val rank = (track.chartRank ?: (idx + 1)).toString().padStart(2, '0')
                 TrackRow(
                     track = track,
                     rankPrefix = rank,
@@ -1372,7 +1430,7 @@ private fun LibraryView(
         if (selectedTab == 0) {
             item {
                 val bentoItems = listOf(
-                    Triple("Top 20 VN", "${state.trendingVn.size} bài · YouTube Music", Color(0xFFFF375F) to onJumpHome),
+                    Triple("BXH Spotify VN", "${state.trendingVn.size} bài · Lượt nghe hàng ngày", Color(0xFF1DB954) to onJumpHome),
                     Triple("Đài Phát Hợp Gu", "Cá nhân hóa · ${state.taste.size} bài", Color(0xFFF97316) to onJumpHome),
                     Triple("Bài hát đã thích", "AES-256 · ${state.vault.favorites.size} bài", Color(0xFF8B5CF6) to { onSelectTab(2) }),
                     Triple("Đã tải Offline", "Music/AuraWave · ${state.vault.offline.size} bài", Color(0xFF14B8A6) to { onSelectTab(1) })
@@ -1489,18 +1547,33 @@ fun TrackRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (rankPrefix != null) {
-            Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
+            Column(Modifier.width(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (active) {
                     LiveEqualizerBars(playing)
                 } else {
                     Text(rankPrefix, color = T.Muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    track.rankChange?.takeIf { it.isNotBlank() }?.let { rc ->
+                        val (label, col) = when {
+                            rc == "NEW" -> "NEW" to T.Mint
+                            rc == "RE" -> "RE" to Color(0xFF38BDF8)
+                            rc.startsWith("+") -> "▲${rc.drop(1)}" to Color(0xFF1ED760)
+                            rc.startsWith("-") -> "▼${rc.drop(1)}" to T.Coral
+                            else -> "–" to T.Muted
+                        }
+                        Text(label, color = col, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    }
                 }
             }
         }
         Artwork(track.coverUrl, Modifier.size(46.dp), corner = 12.dp)
         Column(Modifier.weight(1f).padding(horizontal = 11.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(track.title, color = if (active) T.Coral else T.Pearl, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val sub = if (track.isCachedOffline) "${track.artist} · Offline 0ms" else track.artist
+            val streamTag = track.dailyStreams?.let { "${formatSpotifyStreams(it)} lượt/ngày" }
+            val sub = buildString {
+                append(track.artist)
+                if (streamTag != null) append(" · ").append(streamTag)
+                if (track.isCachedOffline) append(" · Offline 0ms")
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(sub, color = T.Slate, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (track.isVerified) {

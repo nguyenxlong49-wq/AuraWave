@@ -41,6 +41,10 @@ class DeviceController(context: Context) : AuraWaveController {
     val lyricsLoading = mutableLyricsLoading.asStateFlow()
     private val mutableChart = MutableStateFlow<List<Track>>(emptyList())
     val chart = mutableChart.asStateFlow()
+    private val mutableChartSource = MutableStateFlow(ChartKind.SPOTIFY_VN.id)
+    val chartSource = mutableChartSource.asStateFlow()
+    private val mutableChartLoading = MutableStateFlow(false)
+    val chartLoading = mutableChartLoading.asStateFlow()
     private val mutableSmartPlaylists = MutableStateFlow<List<SmartPlaylist>>(emptyList())
     val smartPlaylists = mutableSmartPlaylists.asStateFlow()
     private val mutableSmartRefreshing = MutableStateFlow(false)
@@ -193,16 +197,34 @@ class DeviceController(context: Context) : AuraWaveController {
                 offline = savedOffline.map { tracks[it.videoId] ?: it },
                 recent = restored.recent.map { it.copy(isCachedOffline = it.videoId in offlineIds) }
             )
-            val chartTracks = YouTubeMusicClient.vietnamChart().map { ct ->
-                val localFile = findOfflineFile(ct.videoId)
-                val merged = if (localFile != null) {
-                    ct.copy(isCachedOffline = true, mediaUri = Uri.fromFile(localFile).toString())
-                } else ct
-                tracks[merged.videoId] = merged
-                merged
-            }
+            val chartTracks = loadChartForKind(ChartKind.SPOTIFY_VN, forceRefresh = false)
             mutableChart.value = chartTracks
             refreshSmartPlaylists()
+        }
+    }
+
+    private suspend fun loadChartForKind(kind: ChartKind, forceRefresh: Boolean): List<Track> {
+        return SpotifyChartClient.fetchChart(kind, forceRefresh).map { ct ->
+            val localFile = findOfflineFile(ct.videoId)
+            val merged = if (localFile != null) {
+                ct.copy(isCachedOffline = true, mediaUri = Uri.fromFile(localFile).toString())
+            } else ct
+            tracks[merged.videoId] = merged
+            merged
+        }
+    }
+
+    fun selectChartSource(sourceId: String, forceRefresh: Boolean = false) {
+        val kind = ChartKind.fromId(sourceId)
+        if (!forceRefresh && mutableChartSource.value == kind.id && mutableChart.value.isNotEmpty()) return
+        mutableChartSource.value = kind.id
+        scope.launch {
+            mutableChartLoading.value = true
+            try {
+                mutableChart.value = loadChartForKind(kind, forceRefresh)
+            } finally {
+                mutableChartLoading.value = false
+            }
         }
     }
 

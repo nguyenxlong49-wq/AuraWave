@@ -56,15 +56,41 @@ const LEGACY_FAVORITES_KEY = 'aurawave_favorites_v1';
 const LEGACY_RECENT_TRACKS_KEY = 'aurawave_recent_tracks_v1';
 const LEGACY_LYRIC_OFFSETS_KEY = 'aurawave_lyric_offsets_v1';
 
+const CHART_SOURCE_BY_COLLECTION: Record<string, string> = {
+  'spotify-vn': 'spotify-vn',
+  'spotify-global': 'spotify-global',
+  'chart-vn': 'ytmusic-vn',
+};
+
 const COLLECTIONS: CollectionMeta[] = [
   {
+    id: 'spotify-vn',
+    title: 'BXH Lượt Nghe Spotify VN',
+    kindLabel: 'Spotify Charts · Top Việt Nam',
+    description:
+      'Top ca khúc có lượt stream cao nhất mỗi ngày trên Spotify Việt Nam — phát trọn bài chất lượng gốc.',
+    gradient: ['#1db954', '#064e3b'],
+    icon: 'wave',
+    query: 'chart:spotify-vn',
+  },
+  {
+    id: 'spotify-global',
+    title: 'BXH Lượt Nghe Spotify Global',
+    kindLabel: 'Spotify Charts · Top Toàn Cầu',
+    description:
+      'Bảng xếp hạng những bài hát có lượt nghe hàng ngày cao nhất thế giới trên Spotify.',
+    gradient: ['#059669', '#0f4c81'],
+    icon: 'wave',
+    query: 'chart:spotify-global',
+  },
+  {
     id: 'chart-vn',
-    title: 'Bảng xếp hạng thịnh hành',
+    title: 'BXH YouTube Music VN',
     kindLabel: 'YouTube Music · Việt Nam',
-    description: 'Danh sách video nhạc đứng đầu bảng xếp hạng khu vực Việt Nam.',
+    description: 'Danh sách nhạc thịnh hành khu vực Việt Nam trên YouTube Music.',
     gradient: ['#b91c63', '#f59e0b'],
     icon: 'wave',
-    query: 'chart-vn',
+    query: 'chart:ytmusic-vn',
   },
   {
     id: 'for-you',
@@ -528,7 +554,11 @@ export const App: React.FC = () => {
 
     let cancelled = false;
     setPlaylistLoadingId(meta.id);
-    apiFetch(meta.id === 'chart-vn' ? '/api/charts' : `/api/search?q=${encodeURIComponent(meta.query)}`)
+    const chartSource = CHART_SOURCE_BY_COLLECTION[meta.id];
+    const endpoint = chartSource
+      ? `/api/charts?source=${encodeURIComponent(chartSource)}`
+      : `/api/search?q=${encodeURIComponent(meta.query)}`;
+    apiFetch(endpoint)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!cancelled) {
@@ -1030,9 +1060,28 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       className={styles.filterChip}
+                      style={{
+                        borderColor: 'rgba(30, 215, 96, 0.42)',
+                        background: 'rgba(29, 185, 84, 0.14)',
+                        color: '#d9fbe5',
+                      }}
+                      onClick={() => navigateTo({ kind: 'collection', id: 'spotify-vn' })}
+                    >
+                      BXH Lượt Nghe Spotify VN
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.filterChip}
+                      onClick={() => navigateTo({ kind: 'collection', id: 'spotify-global' })}
+                    >
+                      Spotify Top Global
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.filterChip}
                       onClick={() => navigateTo({ kind: 'collection', id: 'chart-vn' })}
                     >
-                      Bảng xếp hạng thịnh hành
+                      BXH YouTube VN
                     </button>
                     <button
                       type="button"
@@ -1636,6 +1685,68 @@ export const App: React.FC = () => {
                     >
                       <Shuffle size={22} />
                     </button>
+
+                    {CHART_SOURCE_BY_COLLECTION[activeCollection.meta.id] && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                          marginLeft: 8,
+                        }}
+                      >
+                        {[
+                          { id: 'spotify-vn', label: 'Spotify Việt Nam (Lượt nghe)' },
+                          { id: 'spotify-global', label: 'Spotify Toàn Cầu (Lượt nghe)' },
+                          { id: 'chart-vn', label: 'YouTube Music VN' },
+                        ].map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            className={`${styles.filterChip} ${
+                              activeCollection.meta.id === tab.id
+                                ? styles.filterChipActive
+                                : ''
+                            }`}
+                            onClick={() =>
+                              navigateTo({ kind: 'collection', id: tab.id })
+                            }
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          className={styles.filterChip}
+                          title="Làm mới bảng xếp hạng mới nhất"
+                          onClick={() => {
+                            const cid = activeCollection.meta.id;
+                            const src = CHART_SOURCE_BY_COLLECTION[cid];
+                            setPlaylistLoadingId(cid);
+                            apiFetch(
+                              `/api/charts?source=${encodeURIComponent(src)}&refresh=true`
+                            )
+                              .then((r) => (r.ok ? r.json() : null))
+                              .then((data) => {
+                                if (Array.isArray(data?.tracks)) {
+                                  setPlaylistCache((prev) => ({
+                                    ...prev,
+                                    [cid]: data.tracks,
+                                  }));
+                                }
+                              })
+                              .finally(() => setPlaylistLoadingId(null));
+                          }}
+                        >
+                          <RefreshCw
+                            size={13}
+                            style={{ marginRight: 5, verticalAlign: '-2px' }}
+                          />
+                          Làm mới
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {playlistLoadingId === activeCollection.meta.id ? (
@@ -1655,17 +1766,19 @@ export const App: React.FC = () => {
                       ))}
                     </div>
                   ) : activeCollection.tracks.length === 0 ? (
-                    activeCollection.meta.id === 'chart-vn' ? (
+                    CHART_SOURCE_BY_COLLECTION[activeCollection.meta.id] ? (
                       <div>
-                        <p>Chưa lấy được bảng xếp hạng từ YouTube Music.</p>
+                        <p>Chưa tải được dữ liệu bảng xếp hạng lúc này.</p>
                         <button
                           type="button"
                           className={styles.filterChip}
-                          onClick={() => setPlaylistCache((prev) => {
-                            const next = { ...prev };
-                            delete next['chart-vn'];
-                            return next;
-                          })}
+                          onClick={() =>
+                            setPlaylistCache((prev) => {
+                              const next = { ...prev };
+                              delete next[activeCollection.meta.id];
+                              return next;
+                            })
+                          }
                         >
                           Thử lại
                         </button>
@@ -1681,7 +1794,12 @@ export const App: React.FC = () => {
                       <div className={styles.tableHeader}>
                         <span style={{ textAlign: 'center' }}>#</span>
                         <span>Tiêu đề</span>
-                        <span>Album</span>
+                        <span>
+                          {activeCollection.meta.id === 'spotify-vn' ||
+                          activeCollection.meta.id === 'spotify-global'
+                            ? 'Lượt nghe Spotify'
+                            : 'Album'}
+                        </span>
                         <span />
                         <span
                           style={{

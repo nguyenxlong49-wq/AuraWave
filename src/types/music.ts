@@ -8,9 +8,15 @@ export interface Track {
   durationText: string;
   coverUrl: string;
   cached?: boolean;
-  source?: 'ytmusic' | 'jamendo' | 'curated';
+  source?: 'ytmusic' | 'jamendo' | 'curated' | 'spotify';
   reason?: string;
   verified?: boolean;
+  chartRank?: number;
+  rankChange?: string;
+  dailyStreams?: number;
+  weeklyStreams?: number;
+  totalStreams?: number;
+  spotifyTrackId?: string;
 }
 
 export interface SmartPlaylist {

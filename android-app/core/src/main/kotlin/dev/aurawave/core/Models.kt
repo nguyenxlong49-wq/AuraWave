@@ -6,7 +6,11 @@ import kotlinx.coroutines.flow.StateFlow
 data class Track(
     val videoId: String, val title: String, val artist: String, val album: String,
     val durationSec: Int, val coverUrl: String, val isCachedOffline: Boolean,
-    val mediaUri: String, val isVerified: Boolean = false
+    val mediaUri: String, val isVerified: Boolean = false,
+    val chartRank: Int? = null,
+    val rankChange: String? = null,
+    val dailyStreams: Long? = null,
+    val totalStreams: Long? = null
 )
 data class LyricLine(val timeSec: Double, val text: String)
 data class TasteSection(val title: String, val tracks: List<Track>)

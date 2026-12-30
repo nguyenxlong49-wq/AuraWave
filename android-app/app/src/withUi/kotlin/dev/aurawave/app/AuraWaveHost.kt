@@ -6,8 +6,18 @@ import dev.aurawave.ui.*
 import dev.aurawave.ui.Track as UiTrack
 
 private fun CoreTrack.toUi() = UiTrack(
-    videoId, title, artist, album, durationSec, coverUrl, isCachedOffline,
-    isVerified || dev.aurawave.core.VerifiedMusicRegistry.isVerified(artist, album)
+    videoId = videoId,
+    title = title,
+    artist = artist,
+    album = album,
+    durationSec = durationSec,
+    coverUrl = coverUrl,
+    isCachedOffline = isCachedOffline,
+    isVerified = isVerified || dev.aurawave.core.VerifiedMusicRegistry.isVerified(artist, album),
+    chartRank = chartRank,
+    rankChange = rankChange,
+    dailyStreams = dailyStreams,
+    totalStreams = totalStreams
 )
 
 @Composable
@@ -22,6 +32,8 @@ fun AuraWaveHost(
     val lyrics by controller.lyrics.collectAsState()
     val lyricsLoading by controller.lyricsLoading.collectAsState()
     val chart by controller.chart.collectAsState()
+    val chartSource by controller.chartSource.collectAsState()
+    val chartLoading by controller.chartLoading.collectAsState()
     val smartPlaylists by controller.smartPlaylists.collectAsState()
     val smartRefreshing by controller.smartRefreshing.collectAsState()
     val downloadingIds by controller.downloading.collectAsState()
@@ -54,6 +66,9 @@ fun AuraWaveHost(
             override fun installUpdate() { updater?.downloadAndInstall() }
             override fun dismissUpdate() { updater?.dismiss() }
             override fun refreshSmartPlaylists() { controller.refreshSmartPlaylists() }
+            override fun selectChartSource(sourceId: String, forceRefresh: Boolean) {
+                controller.selectChartSource(sourceId, forceRefresh)
+            }
         }
     }
 
@@ -73,6 +88,8 @@ fun AuraWaveHost(
             lyrics = lyrics.map { dev.aurawave.ui.LyricLine(it.timeSec, it.text) },
             lyricsLoading = lyricsLoading,
             trendingVn = chart.map { it.toUi() },
+            chartSource = chartSource,
+            chartLoading = chartLoading,
             taste = tastePool,
             smartPlaylists = smartPlaylists.map { sp ->
                 SmartPlaylistUi(

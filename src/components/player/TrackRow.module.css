@@ -36,7 +36,8 @@
   color: var(--color-text-primary);
 }
 
-.row:hover .indexNum {
+.row:hover .indexNum,
+.row:hover .rankStack {
   display: none;
 }
 
@@ -213,4 +214,77 @@
   color: #f3727f;
   background: rgba(243, 114, 127, 0.14);
   border-color: rgba(243, 114, 127, 0.38);
+}
+
+.rankStack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.05;
+  gap: 2px;
+}
+
+.rankDelta {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  font-family: var(--font-mono);
+}
+
+.rankUp {
+  color: #1ed760;
+}
+
+.rankDown {
+  color: #fb7185;
+}
+
+.rankSame {
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.rankNew {
+  color: #10b981;
+}
+
+.rankRe {
+  color: #38bdf8;
+}
+
+.streamCell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.streamDaily {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #e2fbe8;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.spotifyDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #1ed760;
+  box-shadow: 0 0 8px rgba(30, 215, 96, 0.65);
+  flex-shrink: 0;
+}
+
+.streamTotal {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
