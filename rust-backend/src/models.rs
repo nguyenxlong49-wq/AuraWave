@@ -42,6 +42,8 @@ pub struct CachedTrackEntry {
     pub cover_url: String,
     pub cached: bool,
     pub file_path: String,
+    #[serde(default)]
+    pub user_downloaded: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,6 +160,7 @@ pub struct AppState {
     pub are: Arc<crate::are::AreEngine>,
     pub session_token: Zeroizing<String>,
     pub cache_audio_dir: PathBuf,
+    pub stream_tmp_dir: PathBuf,
     pub log_file_path: PathBuf,
     pub legacy_cache_index_file: PathBuf,
     pub legacy_taste_file: PathBuf,

@@ -645,7 +645,6 @@ export const App: React.FC = () => {
         .then(() => {
           if (seq !== playSeqRef.current) return;
           setIsPlaying(true);
-          window.setTimeout(refreshCacheList, 6000);
         })
         .catch((err: any) => {
           if (seq !== playSeqRef.current || err?.name === 'AbortError') return;
@@ -675,7 +674,7 @@ export const App: React.FC = () => {
           }, 900);
         });
     },
-    [currentTrack, shuffle, recordRecent, refreshCacheList]
+    [currentTrack, shuffle, recordRecent]
   );
 
   const startMusicRadio = useCallback(

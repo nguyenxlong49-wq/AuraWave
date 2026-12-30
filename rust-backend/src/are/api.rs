@@ -1284,6 +1284,7 @@ mod tests {
             are,
             session_token: Zeroizing::new(token.clone()),
             cache_audio_dir: tmp_dir.join("cache"),
+            stream_tmp_dir: tmp_dir.join("stream_tmp"),
             log_file_path: tmp_dir.join("backend.log"),
             legacy_cache_index_file: tmp_dir.join("legacy_idx.json"),
             legacy_taste_file: tmp_dir.join("legacy_taste.json"),

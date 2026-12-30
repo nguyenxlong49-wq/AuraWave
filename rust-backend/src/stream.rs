@@ -22,10 +22,19 @@ const PREWARM_HEAD_SIZE: u64 = 262_144; // 256 KB instant RAM head buffer
 const DISK_READ_CHUNK: usize = 65_536; // 64 KB disk streaming buffer
 const STREAM_CACHE_TTL: Duration = Duration::from_secs(25 * 60);
 const STREAM_CACHE_MAX_ENTRIES: usize = 128;
+const MAX_EPHEMERAL_STREAM_TMP_FILES: usize = 6;
 const CLIENT_COOLDOWN_DURATION: Duration = Duration::from_secs(10 * 60);
 const VISION_SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
 
 static YTDLP_UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+/// Distinguishes an explicit user action ("Tải về ổ cứng nghe Offline") from an internal
+/// temporary fallback stream buffer when a 1MB-throttled client needs >1MB handoff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FetchPurpose {
+    ExplicitOfflineDownload,
+    EphemeralStreamFallback,
+}
 
 pub fn read_cache_index(state: &SharedState) -> HashMap<String, CachedTrackEntry> {
     let _guard = state
@@ -36,6 +45,9 @@ pub fn read_cache_index(state: &SharedState) -> HashMap<String, CachedTrackEntry
         .vault
         .get_decrypted::<HashMap<String, CachedTrackEntry>>("cache_index")
         .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, e)| e.user_downloaded)
+        .collect()
 }
 
 pub fn write_cache_entry(state: &SharedState, video_id: &str, meta: &TrackMeta, file_path: &Path) {
@@ -60,9 +72,90 @@ pub fn write_cache_entry(state: &SharedState, video_id: &str, meta: &TrackMeta, 
             cover_url: meta.cover_url.clone(),
             cached: true,
             file_path: file_path.to_string_lossy().to_string(),
+            user_downloaded: true,
         },
     );
     let _ = state.vault.put_encrypted("cache_index", &idx);
+}
+
+/// One-time startup hygiene: promotes legacy entries that genuinely have an exported file in
+/// `Music\AuraWave` (`[<video_id>]`) to `user_downloaded = true`, and removes ghost entries
+/// that were auto-cached purely from playing music under the old behavior.
+pub fn reconcile_ghost_stream_entries(state: &SharedState) {
+    let exported_names: Vec<String> = user_music_export_dir()
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let _guard = state
+        .cache_index_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let Some(mut idx) = state
+        .vault
+        .get_decrypted::<HashMap<String, CachedTrackEntry>>("cache_index")
+    else {
+        return;
+    };
+
+    let mut changed = false;
+    let mut to_remove = Vec::new();
+    for (vid, entry) in idx.iter_mut() {
+        if entry.user_downloaded {
+            continue;
+        }
+        let marker = format!("[{}]", vid);
+        let has_user_export = exported_names.iter().any(|name| name.contains(&marker));
+        if has_user_export {
+            entry.user_downloaded = true;
+            changed = true;
+        } else {
+            let _ = std::fs::remove_file(&entry.file_path);
+            to_remove.push(vid.clone());
+            changed = true;
+        }
+    }
+    for vid in to_remove {
+        idx.remove(&vid);
+    }
+    if changed {
+        let _ = state.vault.put_encrypted("cache_index", &idx);
+    }
+}
+
+pub fn prune_ephemeral_stream_tmp(dir: &Path, max_files: usize) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(PathBuf, std::time::SystemTime)> = rd
+        .flatten()
+        .filter_map(|ent| {
+            let p = ent.path();
+            let name = p.file_name()?.to_str()?;
+            if name.ends_with(".dl.tmp") {
+                return None;
+            }
+            let meta = ent.metadata().ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            Some((p, mtime))
+        })
+        .collect();
+
+    if files.len() <= max_files {
+        return;
+    }
+    files.sort_by_key(|(_, mtime)| *mtime);
+    let excess = files.len() - max_files;
+    for (victim, _) in files.into_iter().take(excess) {
+        let _ = std::fs::remove_file(victim);
+    }
 }
 
 pub async fn record_stream_error(state: &SharedState, video_id: &str, reason: impl Into<String>) {
@@ -193,6 +286,10 @@ pub fn delete_cached_track(state: &SharedState, video_id: &str) -> bool {
         if p.exists() && std::fs::remove_file(&p).is_ok() {
             removed = true;
         }
+        let tmp_p = state.stream_tmp_dir.join(format!("{}.{}", video_id, ext));
+        if tmp_p.exists() && std::fs::remove_file(&tmp_p).is_ok() {
+            removed = true;
+        }
     }
     if let Some(music_dir) = user_music_export_dir() {
         let marker = format!("[{}]", video_id);
@@ -208,7 +305,10 @@ pub fn delete_cached_track(state: &SharedState, video_id: &str) -> bool {
     removed
 }
 
-async fn get_cached_file_async(state: &SharedState, video_id: &str) -> Option<(PathBuf, u64)> {
+async fn get_offline_downloaded_file_async(
+    state: &SharedState,
+    video_id: &str,
+) -> Option<(PathBuf, u64)> {
     let indexed_path = {
         let idx = read_cache_index(state);
         idx.get(video_id).map(|e| PathBuf::from(&e.file_path))
@@ -220,8 +320,15 @@ async fn get_cached_file_async(state: &SharedState, video_id: &str) -> Option<(P
             }
         }
     }
+    None
+}
+
+async fn get_any_local_audio_async(state: &SharedState, video_id: &str) -> Option<(PathBuf, u64)> {
+    if let Some(found) = get_offline_downloaded_file_async(state, video_id).await {
+        return Some(found);
+    }
     for ext in ["m4a", "webm"] {
-        let p = state.cache_audio_dir.join(format!("{}.{}", video_id, ext));
+        let p = state.stream_tmp_dir.join(format!("{}.{}", video_id, ext));
         if let Ok(m) = fs::metadata(&p).await {
             if m.len() > 64 * 1024 {
                 return Some((p, m.len()));
@@ -895,36 +1002,91 @@ pub async fn ensure_full_file_cached(
     original_video_id: String,
     meta: TrackMeta,
     fast_hint: Option<ResolvedStream>,
+    purpose: FetchPurpose,
 ) -> Option<PathBuf> {
-    if let Some((existing_path, _)) = get_cached_file_async(&state, &original_video_id).await {
+    if purpose == FetchPurpose::ExplicitOfflineDownload {
+        if let Some((existing_path, _)) =
+            get_offline_downloaded_file_async(&state, &original_video_id).await
+        {
+            return Some(existing_path);
+        }
+    } else if let Some((existing_path, _)) =
+        get_any_local_audio_async(&state, &original_video_id).await
+    {
         return Some(existing_path);
     }
 
+    let job_key = match purpose {
+        FetchPurpose::ExplicitOfflineDownload => format!("dl:{}", original_video_id),
+        FetchPurpose::EphemeralStreamFallback => format!("tmp:{}", original_video_id),
+    };
+
     let mut rx = {
         let mut jobs = state.active_downloads.lock().await;
-        if let Some(existing_rx) = jobs.get(&original_video_id) {
+        if let Some(existing_rx) = jobs.get(&job_key) {
             existing_rx.clone()
         } else {
             let (tx, rx) = watch::channel(None);
-            jobs.insert(original_video_id.clone(), rx.clone());
+            jobs.insert(job_key.clone(), rx.clone());
 
             let st = state.clone();
             let vid = original_video_id.clone();
+            let jkey = job_key.clone();
             let meta_clone = meta.clone();
             let hint_clone = fast_hint.clone();
 
             tokio::spawn(async move {
                 let result: Result<PathBuf, String> = async {
-                    if let Some((p, _)) = get_cached_file_async(&st, &vid).await {
+                    if purpose == FetchPurpose::ExplicitOfflineDownload {
+                        if let Some((p, _)) = get_offline_downloaded_file_async(&st, &vid).await {
+                            return Ok(p);
+                        }
+                    } else if let Some((p, _)) = get_any_local_audio_async(&st, &vid).await {
                         return Ok(p);
                     }
-                    let part_path = st.cache_audio_dir.join(format!("{}.dl.tmp", vid));
+
+                    let target_dir = match purpose {
+                        FetchPurpose::ExplicitOfflineDownload => &st.cache_audio_dir,
+                        FetchPurpose::EphemeralStreamFallback => &st.stream_tmp_dir,
+                    };
+                    let _ = fs::create_dir_all(target_dir).await;
+                    let part_path = target_dir.join(format!("{}.dl.tmp", vid));
+
+                    // If user explicitly clicked Download and an ephemeral stream buffer already exists, promote by copying!
+                    let mut downloaded_ok = false;
+                    if purpose == FetchPurpose::ExplicitOfflineDownload {
+                        for ext in ["m4a", "webm"] {
+                            let existing_tmp = st.stream_tmp_dir.join(format!("{}.{}", vid, ext));
+                            if let Ok(m) = fs::metadata(&existing_tmp).await {
+                                if m.len() > 64 * 1024
+                                    && fs::copy(&existing_tmp, &part_path).await.is_ok()
+                                {
+                                    downloaded_ok = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
 
                     // Strategy A: Direct pure-Rust download if VISIONOS full-range URL is ready!
-                    let mut downloaded_ok = false;
-                    if let Some(ref h) = hint_clone {
-                        if h.full_range_ok {
-                            if download_direct_unthrottled(&st, h, &part_path).await.is_ok() {
+                    if !downloaded_ok {
+                        let resolved_for_dl = match hint_clone {
+                            Some(ref h) => Some(h.clone()),
+                            None => {
+                                resolve_fast_innertube(
+                                    &st,
+                                    &vid,
+                                    &meta_clone.title,
+                                    &meta_clone.artist,
+                                    false,
+                                )
+                                .await
+                            }
+                        };
+                        if let Some(ref h) = resolved_for_dl {
+                            if h.full_range_ok
+                                && download_direct_unthrottled(&st, h, &part_path).await.is_ok()
+                            {
                                 downloaded_ok = true;
                             }
                         }
@@ -1049,21 +1211,38 @@ pub async fn ensure_full_file_cached(
                     let ext = detected_ext
                         .or_else(|| hint_clone.as_ref().map(|h| h.ext.as_str()))
                         .unwrap_or("m4a");
-                    let final_path = st.cache_audio_dir.join(format!("{}.{}", vid, ext));
+                    let final_path = target_dir.join(format!("{}.{}", vid, ext));
 
                     let _ = fs::remove_file(&final_path).await;
                     fs::rename(&part_path, &final_path)
                         .await
                         .map_err(|e| format!("rename failed: {}", e))?;
 
-                    write_cache_entry(&st, &vid, &meta_clone, &final_path);
+                    match purpose {
+                        FetchPurpose::ExplicitOfflineDownload => {
+                            write_cache_entry(&st, &vid, &meta_clone, &final_path);
+                            logger::info(
+                                &st,
+                                format!("Saved explicit user offline track: {}", final_path.display()),
+                            );
+                        }
+                        FetchPurpose::EphemeralStreamFallback => {
+                            prune_ephemeral_stream_tmp(
+                                &st.stream_tmp_dir,
+                                MAX_EPHEMERAL_STREAM_TMP_FILES,
+                            );
+                            logger::info(
+                                &st,
+                                format!("Buffered ephemeral fallback stream: {}", final_path.display()),
+                            );
+                        }
+                    }
                     clear_stream_error(&st, &vid).await;
-                    logger::info(&st, format!("Cached full audio: {}", final_path.display()));
                     Ok(final_path)
                 }
                 .await;
 
-                st.active_downloads.lock().await.remove(&vid);
+                st.active_downloads.lock().await.remove(&jkey);
                 let _ = tx.send(Some(result));
             });
 
@@ -1076,16 +1255,25 @@ pub async fn ensure_full_file_cached(
             return outcome.clone().ok();
         }
         if rx.changed().await.is_err() {
-            return get_cached_file_async(&state, &original_video_id)
-                .await
-                .map(|(p, _)| p);
+            return match purpose {
+                FetchPurpose::ExplicitOfflineDownload => {
+                    get_offline_downloaded_file_async(&state, &original_video_id)
+                        .await
+                        .map(|(p, _)| p)
+                }
+                FetchPurpose::EphemeralStreamFallback => {
+                    get_any_local_audio_async(&state, &original_video_id)
+                        .await
+                        .map(|(p, _)| p)
+                }
+            };
         }
     }
 }
 
 /// Pre-resolves URL + pre-buffers first 256 KB into RAM for ~2ms instant click-to-play
 pub async fn prewarm_track(state: SharedState, video_id: String, title: String, artist: String) {
-    if get_cached_file_async(&state, &video_id).await.is_some() {
+    if get_any_local_audio_async(&state, &video_id).await.is_some() {
         return;
     }
 
@@ -1232,7 +1420,7 @@ pub async fn serve_audio_stream(
     meta: TrackMeta,
     req_headers: HeaderMap,
 ) -> Response {
-    if let Some((path, total)) = get_cached_file_async(&state, &video_id).await {
+    if let Some((path, total)) = get_any_local_audio_async(&state, &video_id).await {
         if let Some(resp) = serve_file_range_response(path, total, &req_headers).await {
             return resp;
         }
@@ -1241,20 +1429,37 @@ pub async fn serve_audio_stream(
     let fast_opt =
         resolve_fast_innertube(&state, &video_id, &meta.title, &meta.artist, false).await;
 
-    // Start background full-file cache worker immediately
-    {
-        let st = state.clone();
-        let vid = video_id.clone();
-        let meta_bg = meta.clone();
-        let hint_bg = fast_opt.clone();
-        tokio::spawn(async move {
-            let _ = ensure_full_file_cached(st, vid, meta_bg, hint_bg).await;
-        });
+    // IMPORTANT: Never auto-download tracks during normal playback when `full_range_ok == true`!
+    // Only pre-buffer into `stream_tmp_dir` (ephemeral, never indexed in "Đã tải Offline")
+    // when a 1MB-throttled client (`!full_range_ok`) will actually need a >1MB handoff!
+    if let Some(ref res_stream) = fast_opt {
+        if !res_stream.full_range_ok && res_stream.total_size > FAST_HEAD_LIMIT {
+            let st = state.clone();
+            let vid = video_id.clone();
+            let meta_bg = meta.clone();
+            let hint_bg = Some(res_stream.clone());
+            tokio::spawn(async move {
+                let _ = ensure_full_file_cached(
+                    st,
+                    vid,
+                    meta_bg,
+                    hint_bg,
+                    FetchPurpose::EphemeralStreamFallback,
+                )
+                .await;
+            });
+        }
     }
 
     let Some(resolved) = fast_opt else {
-        if let Some(path) =
-            ensure_full_file_cached(state.clone(), video_id.clone(), meta, None).await
+        if let Some(path) = ensure_full_file_cached(
+            state.clone(),
+            video_id.clone(),
+            meta,
+            None,
+            FetchPurpose::EphemeralStreamFallback,
+        )
+        .await
         {
             if let Ok(m) = fs::metadata(&path).await {
                 if m.len() > 64 * 1024 {
@@ -1277,10 +1482,16 @@ pub async fn serve_audio_stream(
     let total = resolved.total_size;
     let (start, end) = parse_range_header(&req_headers, total);
 
-    // If client is 1MB-throttled and browser seeks past 1MB, wait for verified cached file first
+    // If client is 1MB-throttled and browser seeks past 1MB, wait for verified ephemeral buffer first
     if !resolved.full_range_ok && start >= FAST_HEAD_LIMIT {
-        if let Some(path) =
-            ensure_full_file_cached(state.clone(), video_id.clone(), meta, Some(resolved)).await
+        if let Some(path) = ensure_full_file_cached(
+            state.clone(),
+            video_id.clone(),
+            meta,
+            Some(resolved),
+            FetchPurpose::EphemeralStreamFallback,
+        )
+        .await
         {
             if let Ok(m) = fs::metadata(&path).await {
                 if m.len() > 64 * 1024 {
@@ -1373,6 +1584,7 @@ pub async fn serve_audio_stream(
                 video_id.clone(),
                 meta.clone(),
                 Some(resolved_hint.clone()),
+                FetchPurpose::EphemeralStreamFallback,
             )
             .await
             {
@@ -1490,5 +1702,34 @@ mod tests {
         // Clamps out-of-bounds end
         headers.insert(header::RANGE, "bytes=0-99999".parse().unwrap());
         assert_eq!(parse_range_header(&headers, 1000), (0, 999));
+    }
+
+    #[test]
+    fn prune_ephemeral_stream_tmp_evicts_oldest_files_beyond_cap() {
+        let dir = std::env::temp_dir().join(format!(
+            "aw_stream_tmp_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        for i in 0..5 {
+            let p = dir.join(format!("vid_000000{}.m4a", i));
+            std::fs::write(&p, vec![1u8; 128]).unwrap();
+            std::thread::sleep(Duration::from_millis(12));
+        }
+        // In-progress `.dl.tmp` files must not be touched
+        let in_flight = dir.join("inflight.dl.tmp");
+        std::fs::write(&in_flight, vec![2u8; 64]).unwrap();
+
+        prune_ephemeral_stream_tmp(&dir, 3);
+
+        assert!(!dir.join("vid_0000000.m4a").exists());
+        assert!(!dir.join("vid_0000001.m4a").exists());
+        assert!(dir.join("vid_0000002.m4a").exists());
+        assert!(dir.join("vid_0000003.m4a").exists());
+        assert!(dir.join("vid_0000004.m4a").exists());
+        assert!(in_flight.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

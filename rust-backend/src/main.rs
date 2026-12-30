@@ -475,7 +475,15 @@ async fn api_download(State(state): State<SharedState>, Json(track): Json<TrackM
         return StatusCode::BAD_REQUEST.into_response();
     }
     let meta_for_export = track.clone();
-    match stream::ensure_full_file_cached(state, track.video_id.clone(), track, None).await {
+    match stream::ensure_full_file_cached(
+        state,
+        track.video_id.clone(),
+        track,
+        None,
+        stream::FetchPurpose::ExplicitOfflineDownload,
+    )
+    .await
+    {
         Some(cached_path) => {
             let exported = stream::export_track_to_user_music_dir(
                 meta_for_export.video_id.clone(),
@@ -627,9 +635,10 @@ async fn api_cache(State(state): State<SharedState>) -> impl IntoResponse {
     let valid: Vec<TrackMeta> = idx
         .into_values()
         .filter(|e| {
-            std::fs::metadata(&e.file_path)
-                .map(|m| m.len() > 64 * 1024)
-                .unwrap_or(false)
+            e.user_downloaded
+                && std::fs::metadata(&e.file_path)
+                    .map(|m| m.len() > 64 * 1024)
+                    .unwrap_or(false)
         })
         .map(|e| TrackMeta {
             id: e.id,
@@ -723,7 +732,7 @@ async fn api_stream(
             .map(|c| sanitize_text(&c, 400))
             .filter(|c| c.starts_with("https://"))
             .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", video_id)),
-        cached: Some(true),
+        cached: None,
         source: Some("ytmusic".into()),
         reason: None,
         verified: None,
@@ -854,6 +863,7 @@ async fn main() {
     let logs_dir = data_dir.join("logs");
     let log_file_path = logs_dir.join("backend.log");
     let cache_audio_dir = data_dir.join("cache").join("audio");
+    let stream_tmp_dir = data_dir.join("cache").join("stream_tmp");
     let legacy_cache_index_file = data_dir.join("cache").join("index.json");
     let legacy_taste_file = data_dir.join("taste_profile.json");
     let ytdlp_path = bin_dir.join("yt-dlp.exe");
@@ -861,6 +871,7 @@ async fn main() {
     let _ = std::fs::create_dir_all(&bin_dir);
     let _ = std::fs::create_dir_all(&logs_dir);
     let _ = std::fs::create_dir_all(&cache_audio_dir);
+    let _ = std::fs::create_dir_all(&stream_tmp_dir);
 
     // Open AES-256-GCM + Windows DPAPI Encrypted MongoDB Vault
     let vault = Arc::new(
@@ -914,6 +925,7 @@ async fn main() {
         are,
         session_token,
         cache_audio_dir,
+        stream_tmp_dir,
         log_file_path,
         legacy_cache_index_file,
         legacy_taste_file,
@@ -933,6 +945,8 @@ async fn main() {
         home_cache: RwLock::new(None),
         taste: RwLock::new(initial_taste),
     });
+    stream::reconcile_ghost_stream_entries(&state);
+    stream::prune_ephemeral_stream_tmp(&state.stream_tmp_dir, 6);
     logger::info(&state, "AuraWave Rust backend initialized");
 
     // Strict Loopback + Configured Container CORS Policy (blocks arbitrary external websites / DNS rebinding!)
