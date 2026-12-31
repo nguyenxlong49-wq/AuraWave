@@ -41,7 +41,7 @@ class DeviceController(context: Context) : AuraWaveController {
     val lyricsLoading = mutableLyricsLoading.asStateFlow()
     private val mutableChart = MutableStateFlow<List<Track>>(emptyList())
     val chart = mutableChart.asStateFlow()
-    private val mutableChartSource = MutableStateFlow(ChartKind.SPOTIFY_VN.id)
+    private val mutableChartSource = MutableStateFlow(ChartKind.DOMESTIC.id)
     val chartSource = mutableChartSource.asStateFlow()
     private val mutableChartLoading = MutableStateFlow(false)
     val chartLoading = mutableChartLoading.asStateFlow()
@@ -197,7 +197,7 @@ class DeviceController(context: Context) : AuraWaveController {
                 offline = savedOffline.map { tracks[it.videoId] ?: it },
                 recent = restored.recent.map { it.copy(isCachedOffline = it.videoId in offlineIds) }
             )
-            val chartTracks = loadChartForKind(ChartKind.SPOTIFY_VN, forceRefresh = false)
+            val chartTracks = loadChartForKind(ChartKind.DOMESTIC, forceRefresh = false)
             mutableChart.value = chartTracks
             refreshSmartPlaylists()
         }

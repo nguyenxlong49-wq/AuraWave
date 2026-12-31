@@ -42,7 +42,7 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({
     if (!lyrics?.synced || !lyrics.lines.length) return -1;
     let idx = 0;
     for (let i = 0; i < lyrics.lines.length; i++) {
-      if (currentTime + 0.2 >= lyrics.lines[i].timeSec) idx = i;
+      if (currentTime + 0.34 >= lyrics.lines[i].timeSec) idx = i;
       else break;
     }
     return idx;

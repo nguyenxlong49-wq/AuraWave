@@ -131,7 +131,7 @@ object SmartPlaylistEngine {
         val leadArtist = topArtists.firstOrNull().orEmpty()
 
         val radioJobs = seeds.map { seed ->
-            async { YouTubeMusicClient.fetchRadioMix(seed.videoId, 12) }
+            async { YouTubeMusicClient.fetchRadioMix(seed.videoId, 28) }
         }
         val moodJob = async {
             val q = if (leadArtist.isNotBlank() && (hourOfDay >= 18 || hourOfDay < 5)) {
@@ -139,13 +139,13 @@ object SmartPlaylistEngine {
             } else {
                 mood.query
             }
-            YouTubeMusicClient.searchSongs(q, 14)
+            YouTubeMusicClient.searchSongs(q, 28)
         }
         val spotlightJob = async {
             if (leadArtist.isNotBlank()) {
-                YouTubeMusicClient.searchSongs("$leadArtist bài hát hay nhất", 14)
+                YouTubeMusicClient.searchSongs("$leadArtist bài hát hay nhất", 28)
             } else {
-                YouTubeMusicClient.searchSongs("nhạc trẻ V-Pop thịnh hành mới nhất", 14)
+                YouTubeMusicClient.searchSongs("nhạc trẻ V-Pop thịnh hành mới nhất", 28)
             }
         }
         val discoveryJob = async {
@@ -155,7 +155,7 @@ object SmartPlaylistEngine {
             } else {
                 "nhạc Indie Acoustic Việt mới phát hành"
             }
-            YouTubeMusicClient.searchSongs(q, 14)
+            YouTubeMusicClient.searchSongs(q, 28)
         }
 
         val radioBatches = radioJobs.map { it.await() }
@@ -174,16 +174,16 @@ object SmartPlaylistEngine {
         val dailyTracks = dedupeTracks(
             dailyPool.filterNot { it.videoId in playedIds } + dailyPool.filter { it.videoId in playedIds },
             excludeIds = seedIds,
-            limit = 14
-        ).ifEmpty { chartFallback.take(12) }
+            limit = 30
+        ).ifEmpty { chartFallback.take(25) }
 
         val dailyIds = dailyTracks.map { it.videoId }.toSet()
-        val moodTracks = dedupeTracks(moodRaw, emptySet(), 12)
-        val spotlightTracks = dedupeTracks(spotlightRaw + radioBatches.firstOrNull().orEmpty(), emptySet(), 12)
+        val moodTracks = dedupeTracks(moodRaw, emptySet(), 26)
+        val spotlightTracks = dedupeTracks(spotlightRaw + radioBatches.firstOrNull().orEmpty(), emptySet(), 26)
 
         val discoveryPool = discoveryRaw + radioBatches.flatten()
-        val discoveryTracks = dedupeTracks(discoveryPool, excludeIds = playedIds + seedIds, limit = 12)
-            .ifEmpty { dedupeTracks(discoveryPool, excludeIds = dailyIds, limit = 12) }
+        val discoveryTracks = dedupeTracks(discoveryPool, excludeIds = playedIds + seedIds, limit = 26)
+            .ifEmpty { dedupeTracks(discoveryPool, excludeIds = dailyIds, limit = 26) }
 
         val playlists = mutableListOf<SmartPlaylist>()
 

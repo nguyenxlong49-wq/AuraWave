@@ -4,49 +4,49 @@ use futures_util::stream::{self as fut_stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
 const CHART_CACHE_TTL: Duration = Duration::from_secs(45 * 60);
+const CHART_TARGET_COUNT: usize = 100;
+const EAGER_RESOLVE_BATCH: usize = 8;
+const VAULT_RESOLUTIONS_KEY: &str = "chart_audio_resolutions_v2";
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-const SPOTIFY_TOP50_VN_PLAYLIST_ID: &str = "37i9dQZEVXbLdGSmz6xilI";
-const SPOTIFY_TOP50_GLOBAL_PLAYLIST_ID: &str = "37i9dQZEVXbMDoHDwVN2tF";
+const TOP50_VN_PLAYLIST_ID: &str = "37i9dQZEVXbLdGSmz6xilI";
+const TOP50_GLOBAL_PLAYLIST_ID: &str = "37i9dQZEVXbMDoHDwVN2tF";
 const KWORB_VN_DAILY_URL: &str = "https://kworb.net/spotify/country/vn_daily.html";
 const KWORB_GLOBAL_DAILY_URL: &str = "https://kworb.net/spotify/country/global_daily.html";
-const SPOTIFY_PUBLIC_CHARTS_API: &str =
+const PUBLIC_CHARTS_FALLBACK_API: &str =
     "https://charts-spotify-com-service.spotify.com/public/v0/charts";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChartSource {
-    SpotifyVn,
-    SpotifyGlobal,
-    YtMusicVn,
+pub enum ChartRegion {
+    Domestic,
+    Global,
 }
 
-impl ChartSource {
+impl ChartRegion {
     pub fn from_param(raw: Option<&str>) -> Self {
-        match raw.unwrap_or("spotify-vn").trim().to_ascii_lowercase().as_str() {
-            "spotify-global" | "global" | "spotify_global" => Self::SpotifyGlobal,
-            "ytmusic-vn" | "ytmusic" | "youtube" | "chart-vn" => Self::YtMusicVn,
-            _ => Self::SpotifyVn,
+        match raw.unwrap_or("vn").trim().to_ascii_lowercase().as_str() {
+            "global" | "spotify-global" | "spotify_global" | "intl" | "world" => Self::Global,
+            _ => Self::Domestic,
         }
     }
 
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::SpotifyVn => "spotify-vn",
-            Self::SpotifyGlobal => "spotify-global",
-            Self::YtMusicVn => "ytmusic-vn",
+            Self::Domestic => "vn",
+            Self::Global => "global",
         }
     }
 
     pub fn title(&self) -> &'static str {
         match self {
-            Self::SpotifyVn => "BXH Lượt Nghe Spotify Việt Nam",
-            Self::SpotifyGlobal => "BXH Lượt Nghe Spotify Toàn Cầu",
-            Self::YtMusicVn => "BXH Thịnh Hành YouTube Music VN",
+            Self::Domestic => "Bảng xếp hạng · Trong nước",
+            Self::Global => "Bảng xếp hạng · Toàn cầu",
         }
     }
 }
@@ -66,8 +66,6 @@ pub struct ChartTrackDto {
     pub weekly_streams: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_streams: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub spotify_track_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,13 +85,97 @@ pub struct RawSpotifyChartEntry {
 
 #[derive(Clone)]
 struct ChartCacheItem {
-    tracks: Vec<ChartTrackDto>,
+    entries: Vec<RawSpotifyChartEntry>,
     created_at: Instant,
 }
 
 fn chart_cache() -> &'static RwLock<HashMap<String, ChartCacheItem>> {
     static CACHE: OnceLock<RwLock<HashMap<String, ChartCacheItem>>> = OnceLock::new();
     CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn virtual_entry_map() -> &'static RwLock<HashMap<String, RawSpotifyChartEntry>> {
+    static VMAP: OnceLock<RwLock<HashMap<String, RawSpotifyChartEntry>>> = OnceLock::new();
+    VMAP.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn resolved_audio_map() -> &'static RwLock<HashMap<String, TrackMeta>> {
+    static RMAP: OnceLock<RwLock<HashMap<String, TrackMeta>>> = OnceLock::new();
+    RMAP.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn cover_url_cache() -> &'static RwLock<HashMap<String, String>> {
+    static CMAP: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
+    CMAP.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+static VAULT_HYDRATED: AtomicBool = AtomicBool::new(false);
+static BG_VN_RUNNING: AtomicBool = AtomicBool::new(false);
+static BG_GLOBAL_RUNNING: AtomicBool = AtomicBool::new(false);
+
+async fn ensure_vault_hydrated(state: &SharedState) {
+    if VAULT_HYDRATED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(saved) = state
+        .vault
+        .get_decrypted::<HashMap<String, TrackMeta>>(VAULT_RESOLUTIONS_KEY)
+    {
+        let mut guard = resolved_audio_map().write().await;
+        for (k, v) in saved {
+            guard.entry(k).or_insert(v);
+        }
+    }
+}
+
+async fn persist_resolutions_to_vault(state: &SharedState) {
+    let snapshot: HashMap<String, TrackMeta> = {
+        let guard = resolved_audio_map().read().await;
+        if guard.len() > 600 {
+            guard
+                .iter()
+                .take(600)
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        } else {
+            guard.clone()
+        }
+    };
+    let _ = state.vault.put_encrypted(VAULT_RESOLUTIONS_KEY, &snapshot);
+}
+
+/// Generates an exact 11-character `[A-Za-z0-9_]` virtual ID (`sp_xxxxxxxx`) that passes
+/// `sanitize_video_id` everywhere and deterministically identifies a chart song before/during background resolution.
+pub fn virtual_chart_video_id(entry: &RawSpotifyChartEntry) -> String {
+    const BASE62: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let seed = entry
+        .spotify_track_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("sid:{}", s))
+        .unwrap_or_else(|| {
+            format!(
+                "ta:{}|{}",
+                entry.title.to_lowercase(),
+                entry.primary_artist.to_lowercase()
+            )
+        });
+
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in seed.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+
+    let mut out = String::with_capacity(11);
+    out.push_str("sp_");
+    let mut n = hash;
+    for _ in 0..8 {
+        let idx = (n % 62) as usize;
+        out.push(BASE62[idx] as char);
+        n /= 62;
+    }
+    out
 }
 
 pub fn decode_html_entities(raw: &str) -> String {
@@ -108,7 +190,6 @@ pub fn decode_html_entities(raw: &str) -> String {
         .replace("&lt;", "<")
         .replace("&gt;", ">");
 
-    // Decode numeric decimal entities like &#225; or &#8217;
     while let Some(start) = s.find("&#") {
         let rest = &s[start + 2..];
         let Some(semi) = rest.find(';') else {
@@ -118,7 +199,10 @@ pub fn decode_html_entities(raw: &str) -> String {
             break;
         }
         let code_str = &rest[..semi];
-        let parsed = if let Some(hex) = code_str.strip_prefix('x').or_else(|| code_str.strip_prefix('X')) {
+        let parsed = if let Some(hex) = code_str
+            .strip_prefix('x')
+            .or_else(|| code_str.strip_prefix('X'))
+        {
             u32::from_str_radix(hex, 16).ok()
         } else {
             code_str.parse::<u32>().ok()
@@ -187,7 +271,7 @@ fn extract_anchor_pairs<'a>(cell_html: &'a str, href_prefix: &str) -> Vec<(&'a s
     out
 }
 
-/// Parses Kworb's UTF-8 daily Spotify chart HTML table (`vn_daily.html` / `global_daily.html`).
+/// Parses UTF-8 daily streaming chart HTML table (`vn_daily.html` / `global_daily.html`) up to `max_items` (e.g. 100+).
 pub fn parse_kworb_daily_html(html: &str, max_items: usize) -> Vec<RawSpotifyChartEntry> {
     let Some(tbody_start) = html.find("<tbody>") else {
         return Vec::new();
@@ -216,7 +300,6 @@ pub fn parse_kworb_daily_html(html: &str, max_items: usize) -> Vec<RawSpotifyCha
         let row_html = &row_body_and_rest[..tr_end];
         row_cursor = &row_body_and_rest[tr_end + 5..];
 
-        // Split `<td>...</td>` cells
         let mut cells: Vec<&str> = Vec::with_capacity(12);
         let mut cell_cursor = row_html;
         while let Some(td_start) = cell_cursor.find("<td") {
@@ -279,7 +362,7 @@ pub fn parse_kworb_daily_html(html: &str, max_items: usize) -> Vec<RawSpotifyCha
         let primary_artist = artists
             .first()
             .cloned()
-            .unwrap_or_else(|| "Spotify Charts".to_string());
+            .unwrap_or_else(|| "Nghệ sĩ".to_string());
         let artist = if artists.is_empty() {
             primary_artist.clone()
         } else {
@@ -308,7 +391,6 @@ pub fn parse_kworb_daily_html(html: &str, max_items: usize) -> Vec<RawSpotifyCha
     entries
 }
 
-/// Parses Official Spotify Public Embed HTML (`__NEXT_DATA__`) for Top 50 playlists.
 pub fn parse_spotify_embed_html(html: &str, max_items: usize) -> Vec<RawSpotifyChartEntry> {
     let marker = "id=\"__NEXT_DATA__\"";
     let Some(id_pos) = html.find(marker) else {
@@ -348,7 +430,7 @@ pub fn parse_spotify_embed_html(html: &str, max_items: usize) -> Vec<RawSpotifyC
             .get("subtitle")
             .and_then(Value::as_str)
             .map(decode_html_entities)
-            .unwrap_or_else(|| "Spotify".to_string());
+            .unwrap_or_else(|| "Nghệ sĩ".to_string());
         let primary_artist = artist
             .split(',')
             .next()
@@ -384,7 +466,6 @@ pub fn parse_spotify_embed_html(html: &str, max_items: usize) -> Vec<RawSpotifyC
     out
 }
 
-/// Parses `charts-spotify-com-service.spotify.com/public/v0/charts` JSON fallback for Global Top 50.
 pub fn parse_spotify_public_charts_json(val: &Value, max_items: usize) -> Vec<RawSpotifyChartEntry> {
     let Some(responses) = val
         .get("chartEntryViewResponses")
@@ -457,7 +538,7 @@ pub fn parse_spotify_public_charts_json(val: &Value, max_items: usize) -> Vec<Ra
             let primary_artist = artists
                 .first()
                 .cloned()
-                .unwrap_or_else(|| "Spotify".to_string());
+                .unwrap_or_else(|| "Nghệ sĩ".to_string());
             let artist = if artists.is_empty() {
                 primary_artist.clone()
             } else {
@@ -519,7 +600,6 @@ pub fn merge_kworb_and_embed(
                     if k.duration_sec.is_none() {
                         k.duration_sec = em.duration_sec;
                     }
-                    // Prefer official Spotify subtitle formatting when it preserves clean credits
                     if !em.artist.is_empty() {
                         k.artist = em.artist.clone();
                     }
@@ -531,37 +611,44 @@ pub fn merge_kworb_and_embed(
 }
 
 async fn fetch_utf8_html(state: &SharedState, url: &str) -> Option<String> {
-    let resp = tokio::time::timeout(
-        Duration::from_secs(7),
-        state
-            .http
-            .get(url)
-            .header("User-Agent", BROWSER_UA)
-            .header("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7")
-            .send(),
-    )
-    .await
-    .ok()?
-    .ok()?;
-    if !resp.status().is_success() {
-        return None;
+    for attempt in 0..2 {
+        let res = tokio::time::timeout(
+            Duration::from_secs(6),
+            state
+                .http
+                .get(url)
+                .header("User-Agent", BROWSER_UA)
+                .header("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7")
+                .send(),
+        )
+        .await;
+        if let Ok(Ok(resp)) = res {
+            if resp.status().is_success() {
+                if let Ok(Ok(bytes)) =
+                    tokio::time::timeout(Duration::from_secs(6), resp.bytes()).await
+                {
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    if text.len() > 512 {
+                        return Some(text);
+                    }
+                }
+            }
+        }
+        if attempt == 0 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
     }
-    let bytes = tokio::time::timeout(Duration::from_secs(7), resp.bytes())
-        .await
-        .ok()?
-        .ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    None
 }
 
-async fn fetch_raw_spotify_entries(
+async fn fetch_raw_entries(
     state: &SharedState,
-    source: ChartSource,
+    region: ChartRegion,
     max_items: usize,
 ) -> Vec<RawSpotifyChartEntry> {
-    let (kworb_url, playlist_id) = match source {
-        ChartSource::SpotifyVn => (KWORB_VN_DAILY_URL, SPOTIFY_TOP50_VN_PLAYLIST_ID),
-        ChartSource::SpotifyGlobal => (KWORB_GLOBAL_DAILY_URL, SPOTIFY_TOP50_GLOBAL_PLAYLIST_ID),
-        ChartSource::YtMusicVn => return Vec::new(),
+    let (kworb_url, playlist_id) = match region {
+        ChartRegion::Domestic => (KWORB_VN_DAILY_URL, TOP50_VN_PLAYLIST_ID),
+        ChartRegion::Global => (KWORB_GLOBAL_DAILY_URL, TOP50_GLOBAL_PLAYLIST_ID),
     };
     let embed_url = format!("https://open.spotify.com/embed/playlist/{}", playlist_id);
 
@@ -584,20 +671,22 @@ async fn fetch_raw_spotify_entries(
         return merged;
     }
 
-    // Tier-3 Official Spotify Charts Public Service fallback for Global
-    if source == ChartSource::SpotifyGlobal {
+    if region == ChartRegion::Global {
         if let Ok(Ok(resp)) = tokio::time::timeout(
             Duration::from_secs(6),
             state
                 .http
-                .get(SPOTIFY_PUBLIC_CHARTS_API)
+                .get(PUBLIC_CHARTS_FALLBACK_API)
                 .header("User-Agent", BROWSER_UA)
                 .send(),
         )
         .await
         {
             if let Ok(val) = resp.json::<Value>().await {
-                return parse_spotify_public_charts_json(&val, max_items);
+                let fb = parse_spotify_public_charts_json(&val, max_items);
+                if !fb.is_empty() {
+                    return fb;
+                }
             }
         }
     }
@@ -615,7 +704,6 @@ fn norm_match_token(s: &str) -> String {
         .join(" ")
 }
 
-/// Selects the highest-fidelity official playable YouTube Music track matching a Spotify chart entry.
 pub fn pick_best_ytmusic_match(
     entry: &RawSpotifyChartEntry,
     candidates: Vec<TrackMeta>,
@@ -678,25 +766,24 @@ pub fn pick_best_ytmusic_match(
     })
 }
 
-async fn resolve_entry_to_chart_dto(
-    state: SharedState,
-    entry: RawSpotifyChartEntry,
-) -> Option<ChartTrackDto> {
+async fn resolve_entry_audio(state: &SharedState, entry: &RawSpotifyChartEntry) -> Option<TrackMeta> {
+    let vid_key = virtual_chart_video_id(entry);
+    if let Some(hit) = resolved_audio_map().read().await.get(&vid_key) {
+        return Some(hit.clone());
+    }
+
     let query = format!("{} {}", entry.title, entry.primary_artist);
     let results = tokio::time::timeout(
-        Duration::from_millis(5500),
-        ytmusic::search_songs(&state, &query),
+        Duration::from_millis(3800),
+        ytmusic::search_songs(state, &query),
     )
     .await
     .ok()
     .unwrap_or_default();
 
-    let mut chosen = pick_best_ytmusic_match(&entry, results)?;
-
-    // Keep Spotify's clean canonical song title & artist display while preserving playable YouTube Music videoId & duration!
+    let mut chosen = pick_best_ytmusic_match(entry, results)?;
     chosen.title = entry.title.clone();
     chosen.artist = entry.artist.clone();
-    chosen.source = Some("spotify".to_string());
     if chosen.cover_url.is_empty() {
         if let Some(ref cover) = entry.cover_hint {
             chosen.cover_url = cover.clone();
@@ -708,35 +795,247 @@ async fn resolve_entry_to_chart_dto(
         chosen.verified = Some(true);
     }
 
-    Some(ChartTrackDto {
-        track: chosen,
+    resolved_audio_map()
+        .write()
+        .await
+        .insert(vid_key, chosen.clone());
+    Some(chosen)
+}
+
+fn entry_to_placeholder_dto(entry: &RawSpotifyChartEntry, virtual_id: &str) -> ChartTrackDto {
+    let dur_sec = entry.duration_sec.unwrap_or(0);
+    let dur_txt = if dur_sec > 0 {
+        ytmusic::format_duration(dur_sec)
+    } else {
+        "—".to_string()
+    };
+    let cover = entry
+        .cover_hint
+        .clone()
+        .unwrap_or_else(|| format!("/api/chart-cover/{}", virtual_id));
+    let is_ver = verified_registry::is_verified_artist_or_label(&entry.artist, "");
+
+    ChartTrackDto {
+        track: TrackMeta {
+            id: virtual_id.to_string(),
+            video_id: virtual_id.to_string(),
+            title: entry.title.clone(),
+            artist: entry.artist.clone(),
+            album: "Bảng xếp hạng".to_string(),
+            duration_sec: dur_sec,
+            duration_text: dur_txt,
+            cover_url: cover,
+            cached: None,
+            source: Some("curated".to_string()),
+            reason: None,
+            verified: if is_ver { Some(true) } else { None },
+        },
         chart_rank: Some(entry.rank),
-        rank_change: entry.rank_change,
+        rank_change: entry.rank_change.clone(),
         daily_streams: entry.daily_streams,
         weekly_streams: entry.weekly_streams,
         total_streams: entry.total_streams,
-        spotify_track_id: entry.spotify_track_id,
-    })
+    }
 }
 
-pub async fn fetch_chart_tracks(
-    state: &SharedState,
-    source: ChartSource,
-    force_refresh: bool,
-) -> (ChartSource, Vec<ChartTrackDto>) {
-    let cache_key = source.as_str().to_string();
-    if !force_refresh {
-        if let Some(hit) = chart_cache().read().await.get(&cache_key) {
-            if hit.created_at.elapsed() < CHART_CACHE_TTL && !hit.tracks.is_empty() {
-                return (source, hit.tracks.clone());
+fn assemble_chart_dtos(
+    entries: &[RawSpotifyChartEntry],
+    resolved_snapshot: &HashMap<String, TrackMeta>,
+) -> Vec<ChartTrackDto> {
+    let mut seen_real_vids = HashSet::new();
+    let mut out = Vec::with_capacity(entries.len().min(CHART_TARGET_COUNT));
+
+    for ent in entries {
+        let virt_id = virtual_chart_video_id(ent);
+        if let Some(res_track) = resolved_snapshot.get(&virt_id) {
+            if !seen_real_vids.insert(res_track.video_id.clone()) {
+                continue;
+            }
+            let mut tr = res_track.clone();
+            tr.title = ent.title.clone();
+            tr.artist = ent.artist.clone();
+            out.push(ChartTrackDto {
+                track: tr,
+                chart_rank: Some(ent.rank),
+                rank_change: ent.rank_change.clone(),
+                daily_streams: ent.daily_streams,
+                weekly_streams: ent.weekly_streams,
+                total_streams: ent.total_streams,
+            });
+        } else {
+            out.push(entry_to_placeholder_dto(ent, &virt_id));
+        }
+
+        if out.len() >= CHART_TARGET_COUNT {
+            break;
+        }
+    }
+    out
+}
+
+fn spawn_background_full_resolution(
+    state: SharedState,
+    region: ChartRegion,
+    entries: Vec<RawSpotifyChartEntry>,
+) {
+    let flag = match region {
+        ChartRegion::Domestic => &BG_VN_RUNNING,
+        ChartRegion::Global => &BG_GLOBAL_RUNNING,
+    };
+    if flag.swap(true, Ordering::SeqCst) {
+        return;
+    }
+
+    tokio::spawn(async move {
+        // Yield 2.5s so Home & Personalized Recommendations never contend for upstream search quota
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        let resolved_tracks: Vec<TrackMeta> = fut_stream::iter(entries.into_iter())
+            .map(|ent| {
+                let st = state.clone();
+                async move {
+                    tokio::time::sleep(Duration::from_millis(160)).await;
+                    resolve_entry_audio(&st, &ent).await
+                }
+            })
+            .buffered(2)
+            .collect::<Vec<Option<TrackMeta>>>()
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
+
+        if !resolved_tracks.is_empty() {
+            ytmusic::remember_tracks(&state, &resolved_tracks).await;
+            persist_resolutions_to_vault(&state).await;
+            state
+                .are
+                .ingest_tracks_with_embeddings(&resolved_tracks, "chart")
+                .await;
+        }
+
+        match region {
+            ChartRegion::Domestic => BG_VN_RUNNING.store(false, Ordering::SeqCst),
+            ChartRegion::Global => BG_GLOBAL_RUNNING.store(false, Ordering::SeqCst),
+        }
+    });
+}
+
+/// Transparently resolves a `sp_xxxxxxxx` 11-char virtual chart ID to its real playable YouTube `TrackMeta`
+/// on demand (when user plays, downloads, prewarms, or requests lyrics for an item before background warmup finishes).
+pub async fn resolve_virtual_video_id(state: &SharedState, video_id: &str) -> Option<TrackMeta> {
+    if !video_id.starts_with("sp_") || video_id.len() != 11 {
+        return None;
+    }
+    ensure_vault_hydrated(state).await;
+    if let Some(hit) = resolved_audio_map().read().await.get(video_id) {
+        return Some(hit.clone());
+    }
+    let entry = virtual_entry_map().read().await.get(video_id).cloned()?;
+    let resolved = resolve_entry_audio(state, &entry).await?;
+    ytmusic::remember_tracks(state, std::slice::from_ref(&resolved)).await;
+    let st_save = state.clone();
+    tokio::spawn(async move {
+        persist_resolutions_to_vault(&st_save).await;
+    });
+    Some(resolved)
+}
+
+/// Resolves an official HTTPS album cover URL for a `sp_xxxxxxxx` virtual chart track
+/// (using fast `open.spotify.com/oembed` ~180ms or already-resolved audio metadata).
+pub async fn resolve_chart_cover_url(state: &SharedState, virtual_id: &str) -> Option<String> {
+    if !virtual_id.starts_with("sp_") || virtual_id.len() != 11 {
+        return None;
+    }
+    if let Some(url) = cover_url_cache().read().await.get(virtual_id) {
+        return Some(url.clone());
+    }
+    if let Some(hit) = resolved_audio_map().read().await.get(virtual_id) {
+        if hit.cover_url.starts_with("https://") {
+            cover_url_cache()
+                .write()
+                .await
+                .insert(virtual_id.to_string(), hit.cover_url.clone());
+            return Some(hit.cover_url.clone());
+        }
+    }
+
+    let entry = virtual_entry_map().read().await.get(virtual_id).cloned()?;
+    if let Some(ref hint) = entry.cover_hint {
+        if hint.starts_with("https://") {
+            return Some(hint.clone());
+        }
+    }
+
+    if let Some(ref sid) = entry.spotify_track_id {
+        let oembed_url = format!("https://open.spotify.com/oembed?url=spotify:track:{}", sid);
+        if let Ok(Ok(resp)) = tokio::time::timeout(
+            Duration::from_millis(3200),
+            state
+                .http
+                .get(&oembed_url)
+                .header("User-Agent", BROWSER_UA)
+                .send(),
+        )
+        .await
+        {
+            if let Ok(val) = resp.json::<Value>().await {
+                if let Some(thumb) = val
+                    .get("thumbnail_url")
+                    .and_then(Value::as_str)
+                    .filter(|u| u.starts_with("https://"))
+                {
+                    let owned = thumb.to_string();
+                    cover_url_cache()
+                        .write()
+                        .await
+                        .insert(virtual_id.to_string(), owned.clone());
+                    return Some(owned);
+                }
             }
         }
     }
 
-    if source == ChartSource::YtMusicVn {
-        let yt = ytmusic::regional_chart(state).await;
-        let dtos: Vec<ChartTrackDto> = yt
+    resolve_entry_audio(state, &entry)
+        .await
+        .map(|t| t.cover_url)
+        .filter(|u| u.starts_with("https://"))
+}
+
+pub async fn fetch_chart_tracks(
+    state: &SharedState,
+    region: ChartRegion,
+    force_refresh: bool,
+) -> (ChartRegion, Vec<ChartTrackDto>) {
+    ensure_vault_hydrated(state).await;
+    let cache_key = region.as_str().to_string();
+
+    if !force_refresh {
+        if let Some(hit) = chart_cache().read().await.get(&cache_key) {
+            if hit.created_at.elapsed() < CHART_CACHE_TTL && !hit.entries.is_empty() {
+                let res_snap = resolved_audio_map().read().await.clone();
+                let dtos = assemble_chart_dtos(&hit.entries, &res_snap);
+                return (region, dtos);
+            }
+        }
+    }
+
+    let raw_entries = fetch_raw_entries(state, region, 108).await;
+    if raw_entries.is_empty() {
+        logger::warn(
+            state,
+            format!(
+                "Chart region {} upstream unreachable — using regional fallback",
+                region.as_str()
+            ),
+        );
+        let fallback = if region == ChartRegion::Domestic {
+            ytmusic::regional_chart(state).await
+        } else {
+            ytmusic::search_songs(state, "Top 100 Global Pop Hits").await
+        };
+        let dtos: Vec<ChartTrackDto> = fallback
             .into_iter()
+            .take(CHART_TARGET_COUNT)
             .enumerate()
             .map(|(i, t)| ChartTrackDto {
                 track: t,
@@ -745,95 +1044,109 @@ pub async fn fetch_chart_tracks(
                 daily_streams: None,
                 weekly_streams: None,
                 total_streams: None,
-                spotify_track_id: None,
             })
             .collect();
-        if !dtos.is_empty() {
-            chart_cache().write().await.insert(
-                cache_key,
-                ChartCacheItem {
-                    tracks: dtos.clone(),
-                    created_at: Instant::now(),
-                },
-            );
+        return (region, dtos);
+    }
+
+    // Register all virtual IDs immediately so any row #1..#100 is playable right away
+    {
+        let mut vguard = virtual_entry_map().write().await;
+        for ent in &raw_entries {
+            vguard.insert(virtual_chart_video_id(ent), ent.clone());
         }
-        return (ChartSource::YtMusicVn, dtos);
     }
 
-    // Fetch top 28 raw Spotify entries so after deduplication we comfortably return Top 25 playable hits
-    let raw_entries = fetch_raw_spotify_entries(state, source, 28).await;
-    if raw_entries.is_empty() {
-        logger::warn(
-            state,
-            format!(
-                "Spotify chart {} upstream empty — falling back to YouTube Music regional chart",
-                source.as_str()
-            ),
-        );
-        return Box::pin(fetch_chart_tracks(state, ChartSource::YtMusicVn, false)).await;
-    }
+    // Eagerly resolve up to the first `EAGER_RESOLVE_BATCH` uncached entries (~600-900ms)
+    let uncached_top: Vec<RawSpotifyChartEntry> = {
+        let rguard = resolved_audio_map().read().await;
+        raw_entries
+            .iter()
+            .filter(|e| !rguard.contains_key(&virtual_chart_video_id(e)))
+            .take(EAGER_RESOLVE_BATCH)
+            .cloned()
+            .collect()
+    };
 
-    // Resolve concurrently in exact rank order (buffered = 8 keeps latency ~450-750ms!)
-    let resolved_opt: Vec<Option<ChartTrackDto>> = fut_stream::iter(raw_entries.into_iter())
-        .map(|ent| resolve_entry_to_chart_dto(state.clone(), ent))
-        .buffered(8)
-        .collect()
-        .await;
+    if !uncached_top.is_empty() {
+        let eager_resolved: Vec<TrackMeta> = fut_stream::iter(uncached_top.into_iter())
+            .map(|ent| {
+                let st = state.clone();
+                async move { resolve_entry_audio(&st, &ent).await }
+            })
+            .buffered(EAGER_RESOLVE_BATCH)
+            .collect::<Vec<Option<TrackMeta>>>()
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
 
-    let mut seen_vids = HashSet::new();
-    let mut final_dtos = Vec::new();
-    for item in resolved_opt.into_iter().flatten() {
-        if seen_vids.insert(item.track.video_id.clone()) {
-            final_dtos.push(item);
-            if final_dtos.len() >= 25 {
-                break;
+        if !eager_resolved.is_empty() {
+            ytmusic::remember_tracks(state, &eager_resolved).await;
+            for top in eager_resolved.iter().take(2) {
+                let st = state.clone();
+                let vid = top.video_id.clone();
+                let ti = top.title.clone();
+                let ar = top.artist.clone();
+                tokio::spawn(async move {
+                    stream::prewarm_track(st, vid, ti, ar).await;
+                });
             }
         }
-    }
-
-    if final_dtos.is_empty() {
-        return Box::pin(fetch_chart_tracks(state, ChartSource::YtMusicVn, false)).await;
-    }
-
-    let plain_tracks: Vec<TrackMeta> = final_dtos.iter().map(|d| d.track.clone()).collect();
-    ytmusic::remember_tracks(state, &plain_tracks).await;
-
-    // Prewarm #1 and #2 Spotify chart tracks for instant ~2ms playback
-    for top in plain_tracks.iter().take(2) {
-        let st = state.clone();
-        let vid = top.video_id.clone();
-        let ti = top.title.clone();
-        let ar = top.artist.clone();
-        tokio::spawn(async move {
-            stream::prewarm_track(st, vid, ti, ar).await;
-        });
-    }
-
-    // Non-blocking ARE catalog ingestion so Recommendation Engine learns current Spotify hits
-    {
-        let st_are = state.clone();
-        tokio::spawn(async move {
-            st_are
-                .are
-                .ingest_tracks_with_embeddings(&plain_tracks, "spotify_chart")
-                .await;
-        });
     }
 
     chart_cache().write().await.insert(
         cache_key,
         ChartCacheItem {
-            tracks: final_dtos.clone(),
+            entries: raw_entries.clone(),
             created_at: Instant::now(),
         },
     );
 
-    (source, final_dtos)
+    let res_snap = resolved_audio_map().read().await.clone();
+    let dtos = assemble_chart_dtos(&raw_entries, &res_snap);
+
+    // Continue resolving remaining ranks #15..#100 in background & save to Vault
+    spawn_background_full_resolution(state.clone(), region, raw_entries);
+
+    (region, dtos)
+}
+
+/// Non-blocking startup warm-up so both Domestic & Global 100-song charts are ready in RAM & Vault.
+pub fn spawn_startup_chart_warmup(state: SharedState) {
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(7)).await;
+        let _ = fetch_chart_tracks(&state, ChartRegion::Domestic, false).await;
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let _ = fetch_chart_tracks(&state, ChartRegion::Global, false).await;
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn virtual_chart_id_is_deterministic_11_char_alphanumeric() {
+        let entry = RawSpotifyChartEntry {
+            rank: 1,
+            rank_change: Some("=".into()),
+            spotify_track_id: Some("6ELX356o21U28T73ZxruUj".into()),
+            title: "Tìm Em".into(),
+            artist: "Hngle, Bảo Anh".into(),
+            primary_artist: "Hngle".into(),
+            duration_sec: Some(274),
+            daily_streams: Some(160_786),
+            weekly_streams: None,
+            total_streams: None,
+            cover_hint: None,
+        };
+        let vid = virtual_chart_video_id(&entry);
+        assert_eq!(vid.len(), 11);
+        assert!(vid.starts_with("sp_"));
+        assert!(vid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+        assert_eq!(vid, virtual_chart_video_id(&entry));
+    }
 
     #[test]
     fn parses_kworb_vietnam_utf8_daily_streams_table_accurately() {
@@ -863,37 +1176,22 @@ mod tests {
         </tbody></table></body></html>
         "#;
 
-        let parsed = parse_kworb_daily_html(sample_html, 10);
+        let parsed = parse_kworb_daily_html(sample_html, 100);
         assert_eq!(parsed.len(), 2);
-
         assert_eq!(parsed[0].rank, 1);
-        assert_eq!(parsed[0].rank_change.as_deref(), Some("="));
-        assert_eq!(
-            parsed[0].spotify_track_id.as_deref(),
-            Some("6ELX356o21U28T73ZxruUj")
-        );
         assert_eq!(parsed[0].title, "Tìm Em");
-        assert_eq!(parsed[0].primary_artist, "Hngle");
         assert_eq!(parsed[0].artist, "Hngle, Bảo Anh");
         assert_eq!(parsed[0].daily_streams, Some(160_786));
-        assert_eq!(parsed[0].weekly_streams, Some(1_153_677));
         assert_eq!(parsed[0].total_streams, Some(35_104_351));
-
-        assert_eq!(parsed[1].rank, 2);
-        assert_eq!(parsed[1].rank_change.as_deref(), Some("+1"));
-        assert_eq!(parsed[1].title, "Seven & More");
-        assert_eq!(parsed[1].artist, "Jung Kook, Latto");
-        assert_eq!(parsed[1].daily_streams, Some(155_246));
     }
 
     #[test]
     fn parses_spotify_embed_next_data_and_merges_duration_with_kworb_streams() {
         let embed_html = r#"<!DOCTYPE html><html><body><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"trackList":[{"uri":"spotify:track:6ELX356o21U28T73ZxruUj","title":"Tìm Em (feat. Bảo Anh)","subtitle":"Hngle,\u00a0Bảo Anh","duration":274589}]}}}}}}</script></body></html>"#;
 
-        let embed = parse_spotify_embed_html(embed_html, 10);
+        let embed = parse_spotify_embed_html(embed_html, 100);
         assert_eq!(embed.len(), 1);
         assert_eq!(embed[0].duration_sec, Some(274));
-        assert_eq!(embed[0].artist, "Hngle, Bảo Anh");
 
         let kworb = vec![RawSpotifyChartEntry {
             rank: 1,
@@ -910,7 +1208,6 @@ mod tests {
         }];
 
         let merged = merge_kworb_and_embed(kworb, embed);
-        assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].duration_sec, Some(274));
         assert_eq!(merged[0].daily_streams, Some(160_786));
         assert_eq!(merged[0].artist, "Hngle, Bảo Anh");

@@ -149,7 +149,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
         className={styles.album}
         title={
           track.dailyStreams
-            ? `${formatDailyStreams(track.dailyStreams)} lượt nghe/ngày trên Spotify${
+            ? `${formatDailyStreams(track.dailyStreams)} lượt nghe/ngày${
                 track.totalStreams
                   ? ` • Tổng ${formatDailyStreams(track.totalStreams)} lượt nghe`
                   : ''

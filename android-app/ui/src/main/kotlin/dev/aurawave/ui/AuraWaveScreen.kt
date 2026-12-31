@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -102,7 +103,7 @@ data class ScreenState(
     val search: SearchSuggestionState = SearchSuggestionState(),
     val vault: VaultSummary = VaultSummary(emptyList(), emptyList(), emptyList()),
     val trendingVn: List<Track> = emptyList(),
-    val chartSource: String = "spotify-vn",
+    val chartSource: String = "vn",
     val chartLoading: Boolean = false,
     val taste: List<Track> = emptyList(),
     val smartPlaylists: List<SmartPlaylistUi> = emptyList(),
@@ -523,21 +524,24 @@ private fun HomeView(
             }
         }
 
-        // 2-Column Editorial Album Cards
+        // Horizontal Slide Carousel for ~100 Recommended Songs ("Tuyển chọn cho bạn")
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Tuyển chọn cho bạn", color = T.Pearl, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("Xem tất cả", color = T.Coral, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text("${state.taste.size} bài · Trượt ngang", color = T.Coral, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
 
         if (state.taste.isNotEmpty()) {
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    state.taste.take(2).forEach { track ->
+                LazyRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(state.taste, key = { "taste-${it.videoId}" }) { track ->
                         AlbumCard(
                             track = track,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.width(156.dp),
                             onClick = { actions.playTrack(track, state.taste) }
                         )
                     }
@@ -545,7 +549,7 @@ private fun HomeView(
             }
         }
 
-        // Spotify & YouTube Streaming Charts Header + Source Switcher
+        // Brand-neutral 100-track Streaming Charts ("Bảng xếp hạng": Trong nước | Toàn cầu)
         item {
             Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -554,17 +558,13 @@ private fun HomeView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        when (state.chartSource) {
-                            "spotify-global" -> "BXH Lượt Nghe Spotify Global"
-                            "ytmusic-vn" -> "Top 20 YouTube Music VN"
-                            else -> "BXH Lượt Nghe Spotify VN"
-                        },
+                        "Bảng xếp hạng",
                         color = T.Pearl,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        if (state.chartSource.startsWith("spotify")) "Lượt stream/ngày" else "Chỉ bản gốc",
+                        "${state.trendingVn.size.takeIf { it > 0 } ?: 100} bài · Lượt nghe/ngày",
                         color = T.Mint,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
@@ -575,9 +575,8 @@ private fun HomeView(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
-                        "spotify-vn" to "Spotify VN",
-                        "spotify-global" to "Spotify Global",
-                        "ytmusic-vn" to "YouTube VN"
+                        "vn" to "Trong nước",
+                        "global" to "Toàn cầu"
                     ).forEach { (srcId, label) ->
                         GlassChip(label, state.chartSource == srcId) {
                             actions.selectChartSource(srcId, false)
@@ -593,16 +592,13 @@ private fun HomeView(
         if (state.chartLoading || state.trendingVn.isEmpty()) {
             item {
                 Text(
-                    if (state.chartSource.startsWith("spotify"))
-                        "Đang đồng bộ bảng xếp hạng lượt nghe Spotify..."
-                    else
-                        "Đang tải bảng xếp hạng YouTube Music...",
+                    "Đang đồng bộ dữ liệu bảng xếp hạng...",
                     color = T.Slate,
                     fontSize = 13.sp
                 )
             }
         } else {
-            itemsIndexed(state.trendingVn.take(20), key = { _, t -> "chart-${state.chartSource}-${t.videoId}" }) { idx, track ->
+            itemsIndexed(state.trendingVn.take(100), key = { _, t -> "chart-${state.chartSource}-${t.videoId}" }) { idx, track ->
                 val rank = (track.chartRank ?: (idx + 1)).toString().padStart(2, '0')
                 TrackRow(
                     track = track,
@@ -611,7 +607,7 @@ private fun HomeView(
                     playing = state.playing && track.videoId == state.current?.videoId,
                     liked = state.vault.favorites.any { it.videoId == track.videoId },
                     downloading = track.videoId in state.downloadingIds,
-                    onPlay = { actions.playTrack(track, state.trendingVn.take(20)) },
+                    onPlay = { actions.playTrack(track, state.trendingVn.take(100)) },
                     onDownload = { actions.downloadOffline(track) },
                     onDelete = { actions.deleteOffline(track) },
                     onLike = { actions.toggleFavorite(track) }
@@ -1430,7 +1426,7 @@ private fun LibraryView(
         if (selectedTab == 0) {
             item {
                 val bentoItems = listOf(
-                    Triple("BXH Spotify VN", "${state.trendingVn.size} bài · Lượt nghe hàng ngày", Color(0xFF1DB954) to onJumpHome),
+                    Triple("Bảng xếp hạng", "${state.trendingVn.size} bài · Trong nước & Toàn cầu", Color(0xFF10B981) to onJumpHome),
                     Triple("Đài Phát Hợp Gu", "Cá nhân hóa · ${state.taste.size} bài", Color(0xFFF97316) to onJumpHome),
                     Triple("Bài hát đã thích", "AES-256 · ${state.vault.favorites.size} bài", Color(0xFF8B5CF6) to { onSelectTab(2) }),
                     Triple("Đã tải Offline", "Music/AuraWave · ${state.vault.offline.size} bài", Color(0xFF14B8A6) to { onSelectTab(1) })

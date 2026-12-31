@@ -1,9 +1,12 @@
 package dev.aurawave.core
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -11,17 +14,16 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class ChartKind(val id: String) {
-    SPOTIFY_VN("spotify-vn"),
-    SPOTIFY_GLOBAL("spotify-global"),
-    YTMUSIC_VN("ytmusic-vn");
+    DOMESTIC("vn"),
+    GLOBAL("global");
 
     companion object {
         fun fromId(raw: String?): ChartKind = when (raw?.trim()?.lowercase()) {
-            "spotify-global", "global" -> SPOTIFY_GLOBAL
-            "ytmusic-vn", "ytmusic", "youtube" -> YTMUSIC_VN
-            else -> SPOTIFY_VN
+            "global", "spotify-global", "intl", "world" -> GLOBAL
+            else -> DOMESTIC
         }
     }
 }
@@ -39,20 +41,50 @@ data class RawSpotifyEntry(
 )
 
 /**
- * Fetches live Spotify Daily Streaming Charts (Vietnam & Global) with real daily/total stream
- * counts and resolves each track concurrently to its verified full-length playable YouTube Music ID.
+ * Brand-neutral 100-track Daily Streaming Charts client (Domestic & Global):
+ * - Returns up to 100 ranked tracks with real daily & cumulative stream counts in ~1.2s
+ * - Eagerly resolves top tracks and continues resolving remaining ranks in background
+ * - Lazily resolves any `sp_xxxxxxxx` virtual track ID on demand when played or downloaded
  */
 object SpotifyChartClient {
     private const val BROWSER_UA =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     private const val CACHE_TTL_MS = 45L * 60L * 1000L
-    private const val SPOTIFY_VN_PLAYLIST = "37i9dQZEVXbLdGSmz6xilI"
-    private const val SPOTIFY_GLOBAL_PLAYLIST = "37i9dQZEVXbMDoHDwVN2tF"
+    private const val TARGET_COUNT = 100
+    private const val EAGER_BATCH = 14
+    private const val VN_PLAYLIST = "37i9dQZEVXbLdGSmz6xilI"
+    private const val GLOBAL_PLAYLIST = "37i9dQZEVXbMDoHDwVN2tF"
     private const val KWORB_VN_URL = "https://kworb.net/spotify/country/vn_daily.html"
     private const val KWORB_GLOBAL_URL = "https://kworb.net/spotify/country/global_daily.html"
+    private const val BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
-    private data class CachedChart(val tracks: List<Track>, val createdAtMs: Long)
+    private data class CachedChart(val entries: List<RawSpotifyEntry>, val createdAtMs: Long)
     private val cache = ConcurrentHashMap<ChartKind, CachedChart>()
+    private val virtualEntries = ConcurrentHashMap<String, RawSpotifyEntry>()
+    private val resolvedTracks = ConcurrentHashMap<String, Track>()
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val bgVnRunning = AtomicBoolean(false)
+    private val bgGlobalRunning = AtomicBoolean(false)
+
+    internal fun virtualChartVideoId(entry: RawSpotifyEntry): String {
+        val seed = if (!entry.spotifyTrackId.isNullOrBlank()) {
+            "sid:${entry.spotifyTrackId}"
+        } else {
+            "ta:${entry.title.lowercase()}|${entry.primaryArtist.lowercase()}"
+        }
+        var hash = -3750763034362895579L // 0xcbf29ce484222325 u64
+        for (b in seed.toByteArray(Charsets.UTF_8)) {
+            hash = hash xor (b.toLong() and 0xffL)
+            hash *= 1099511628211L
+        }
+        val sb = StringBuilder(11).append("sp_")
+        var n = hash ushr 1
+        repeat(8) {
+            sb.append(BASE62[(n % 62L).toInt()])
+            n /= 62L
+        }
+        return sb.toString()
+    }
 
     internal fun decodeHtmlEntities(raw: String): String {
         var s = raw
@@ -86,7 +118,7 @@ object SpotifyChartClient {
         return clean.removePrefix("+").toLongOrNull()?.takeIf { it > 0L }
     }
 
-    internal fun parseKworbDailyHtml(html: String, maxItems: Int = 22): List<RawSpotifyEntry> {
+    internal fun parseKworbDailyHtml(html: String, maxItems: Int = 105): List<RawSpotifyEntry> {
         val tbodyStart = html.indexOf("<tbody>")
         if (tbodyStart < 0) return emptyList()
         val afterStart = html.substring(tbodyStart + 7)
@@ -117,7 +149,7 @@ object SpotifyChartClient {
                 .map { stripTags(it.groupValues[1]) }
                 .filter { it.isNotBlank() }
                 .toList()
-            val primaryArtist = artists.firstOrNull() ?: "Spotify Charts"
+            val primaryArtist = artists.firstOrNull() ?: "Nghệ sĩ"
             val artistDisplay = if (artists.isEmpty()) primaryArtist else artists.joinToString(", ")
 
             val dailyStreams = cells.getOrNull(6)?.let(::parseStreamLong)
@@ -140,7 +172,7 @@ object SpotifyChartClient {
         return entries
     }
 
-    internal fun parseSpotifyEmbedHtml(html: String, maxItems: Int = 22): List<RawSpotifyEntry> {
+    internal fun parseSpotifyEmbedHtml(html: String, maxItems: Int = 100): List<RawSpotifyEntry> {
         val match = Regex("<script[^>]*id=\"__NEXT_DATA__\"[^>]*>(.*?)</script>", RegexOption.DOT_MATCHES_ALL)
             .find(html) ?: return emptyList()
         return runCatching {
@@ -157,7 +189,7 @@ object SpotifyChartClient {
                 val obj = trackList.optJSONObject(i) ?: continue
                 val title = decodeHtmlEntities(obj.optString("title", ""))
                 if (title.isBlank()) continue
-                val artist = decodeHtmlEntities(obj.optString("subtitle", "Spotify")).ifBlank { "Spotify" }
+                val artist = decodeHtmlEntities(obj.optString("subtitle", "Nghệ sĩ")).ifBlank { "Nghệ sĩ" }
                 val primary = artist.substringBefore(",").trim().ifBlank { artist }
                 val uri = obj.optString("uri", "")
                 val spotifyId = uri.removePrefix("spotify:track:").takeIf { it != uri && it.isNotBlank() }
@@ -203,7 +235,7 @@ object SpotifyChartClient {
         if (candidates.isEmpty()) return null
         val targetTitle = normToken(entry.title)
         val targetPrimary = normToken(entry.primaryArtist)
-        val isSpotifyRemix = targetTitle.contains("remix") || targetTitle.contains("sped up")
+        val isRemixTarget = targetTitle.contains("remix") || targetTitle.contains("sped up")
 
         return candidates.maxByOrNull { cand ->
             val cTitle = normToken(cand.title)
@@ -217,7 +249,7 @@ object SpotifyChartClient {
                 score += 45
             }
             if (cand.isVerified) score += 20
-            if (!isSpotifyRemix && (cTitle.contains("remix") || cTitle.contains("sped up") || cTitle.contains("karaoke"))) {
+            if (!isRemixTarget && (cTitle.contains("remix") || cTitle.contains("sped up") || cTitle.contains("karaoke"))) {
                 score -= 80
             }
             val spDur = entry.durationSec
@@ -236,8 +268,8 @@ object SpotifyChartClient {
     private fun fetchUtf8Url(url: String): String? = runCatching {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = "GET"
-        conn.connectTimeout = 7000
-        conn.readTimeout = 7000
+        conn.connectTimeout = 6500
+        conn.readTimeout = 6500
         conn.setRequestProperty("User-Agent", BROWSER_UA)
         conn.setRequestProperty("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8")
         try {
@@ -248,79 +280,143 @@ object SpotifyChartClient {
         }
     }.getOrNull()
 
+    private fun resolveEntryBlocking(entry: RawSpotifyEntry): Track? {
+        val virtId = virtualChartVideoId(entry)
+        resolvedTracks[virtId]?.let { return it }
+        val candidates = YouTubeMusicClient.searchSongsBlocking("${entry.title} ${entry.primaryArtist}", 6)
+        val chosen = pickBestMatch(entry, candidates) ?: return null
+        val enriched = chosen.copy(
+            title = entry.title,
+            artist = entry.artist,
+            isVerified = chosen.isVerified || VerifiedMusicRegistry.isVerified(entry.artist, chosen.album),
+            chartRank = entry.rank,
+            rankChange = entry.rankChange,
+            dailyStreams = entry.dailyStreams,
+            totalStreams = entry.totalStreams
+        )
+        resolvedTracks[virtId] = enriched
+        return enriched
+    }
+
+    fun resolveVirtualIdBlocking(virtualId: String): String? {
+        if (!virtualId.startsWith("sp_") || virtualId.length != 11) return null
+        resolvedTracks[virtualId]?.let { return it.videoId }
+        val entry = virtualEntries[virtualId] ?: return null
+        return resolveEntryBlocking(entry)?.videoId
+    }
+
+    private fun assembleChartList(entries: List<RawSpotifyEntry>): List<Track> {
+        val seenRealIds = HashSet<String>()
+        val out = ArrayList<Track>(minOf(TARGET_COUNT, entries.size))
+        for (ent in entries) {
+            val virtId = virtualChartVideoId(ent)
+            val resolved = resolvedTracks[virtId]
+            if (resolved != null) {
+                if (!seenRealIds.add(resolved.videoId)) continue
+                out.add(
+                    resolved.copy(
+                        chartRank = ent.rank,
+                        rankChange = ent.rankChange,
+                        dailyStreams = ent.dailyStreams,
+                        totalStreams = ent.totalStreams
+                    )
+                )
+            } else {
+                out.add(
+                    Track(
+                        videoId = virtId,
+                        title = ent.title,
+                        artist = ent.artist,
+                        album = "Bảng xếp hạng",
+                        durationSec = ent.durationSec ?: 0,
+                        coverUrl = "",
+                        isCachedOffline = false,
+                        mediaUri = "",
+                        isVerified = VerifiedMusicRegistry.isVerified(ent.artist, ""),
+                        chartRank = ent.rank,
+                        rankChange = ent.rankChange,
+                        dailyStreams = ent.dailyStreams,
+                        totalStreams = ent.totalStreams
+                    )
+                )
+            }
+            if (out.size >= TARGET_COUNT) break
+        }
+        return out
+    }
+
+    private fun spawnBackgroundFullResolve(kind: ChartKind, entries: List<RawSpotifyEntry>) {
+        val flag = if (kind == ChartKind.GLOBAL) bgGlobalRunning else bgVnRunning
+        if (!flag.compareAndSet(false, true)) return
+        bgScope.launch {
+            try {
+                val sem = Semaphore(4)
+                entries.map { ent ->
+                    async {
+                        sem.withPermit {
+                            if (!resolvedTracks.containsKey(virtualChartVideoId(ent))) {
+                                resolveEntryBlocking(ent)
+                            }
+                        }
+                    }
+                }.awaitAll()
+            } finally {
+                flag.set(false)
+            }
+        }
+    }
+
     suspend fun fetchChart(kind: ChartKind, forceRefresh: Boolean = false): List<Track> =
         withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis()
             if (!forceRefresh) {
                 cache[kind]?.let { hit ->
-                    if (now - hit.createdAtMs < CACHE_TTL_MS && hit.tracks.isNotEmpty()) {
-                        return@withContext hit.tracks
+                    if (now - hit.createdAtMs < CACHE_TTL_MS && hit.entries.isNotEmpty()) {
+                        return@withContext assembleChartList(hit.entries)
                     }
                 }
             }
 
-            if (kind == ChartKind.YTMUSIC_VN) {
-                val yt = YouTubeMusicClient.vietnamChart().mapIndexed { idx, t ->
-                    t.copy(chartRank = idx + 1)
-                }
-                if (yt.isNotEmpty()) cache[kind] = CachedChart(yt, now)
-                return@withContext yt
-            }
-
             val (kworbUrl, playlistId) = when (kind) {
-                ChartKind.SPOTIFY_VN -> KWORB_VN_URL to SPOTIFY_VN_PLAYLIST
-                ChartKind.SPOTIFY_GLOBAL -> KWORB_GLOBAL_URL to SPOTIFY_GLOBAL_PLAYLIST
-                ChartKind.YTMUSIC_VN -> return@withContext emptyList()
+                ChartKind.DOMESTIC -> KWORB_VN_URL to VN_PLAYLIST
+                ChartKind.GLOBAL -> KWORB_GLOBAL_URL to GLOBAL_PLAYLIST
             }
             val embedUrl = "https://open.spotify.com/embed/playlist/$playlistId"
 
             val rawEntries = coroutineScope {
-                val kwDeferred = async { fetchUtf8Url(kworbUrl)?.let { parseKworbDailyHtml(it, 24) }.orEmpty() }
-                val emDeferred = async { fetchUtf8Url(embedUrl)?.let { parseSpotifyEmbedHtml(it, 24) }.orEmpty() }
+                val kwDeferred = async { fetchUtf8Url(kworbUrl)?.let { parseKworbDailyHtml(it, 108) }.orEmpty() }
+                val emDeferred = async { fetchUtf8Url(embedUrl)?.let { parseSpotifyEmbedHtml(it, 100) }.orEmpty() }
                 mergeKworbAndEmbed(kwDeferred.await(), emDeferred.await())
             }
 
             if (rawEntries.isEmpty()) {
-                return@withContext YouTubeMusicClient.vietnamChart().mapIndexed { idx, t ->
-                    t.copy(chartRank = idx + 1)
+                val fb = if (kind == ChartKind.DOMESTIC) {
+                    YouTubeMusicClient.vietnamChart()
+                } else {
+                    YouTubeMusicClient.searchSongs("Top Global Pop Hits", 30)
+                }
+                return@withContext fb.mapIndexed { idx, t -> t.copy(chartRank = idx + 1) }
+            }
+
+            for (ent in rawEntries) {
+                virtualEntries[virtualChartVideoId(ent)] = ent
+            }
+
+            val uncachedTop = rawEntries
+                .filter { !resolvedTracks.containsKey(virtualChartVideoId(it)) }
+                .take(EAGER_BATCH)
+
+            if (uncachedTop.isNotEmpty()) {
+                val sem = Semaphore(6)
+                coroutineScope {
+                    uncachedTop.map { entry ->
+                        async { sem.withPermit { resolveEntryBlocking(entry) } }
+                    }.awaitAll()
                 }
             }
 
-            val sem = Semaphore(6)
-            val resolved = coroutineScope {
-                rawEntries.map { entry ->
-                    async {
-                        sem.withPermit {
-                            val candidates = YouTubeMusicClient.searchSongs("${entry.title} ${entry.primaryArtist}", 6)
-                            val chosen = pickBestMatch(entry, candidates) ?: return@withPermit null
-                            chosen.copy(
-                                title = entry.title,
-                                artist = entry.artist,
-                                isVerified = chosen.isVerified || VerifiedMusicRegistry.isVerified(entry.artist, chosen.album),
-                                chartRank = entry.rank,
-                                rankChange = entry.rankChange,
-                                dailyStreams = entry.dailyStreams,
-                                totalStreams = entry.totalStreams
-                            )
-                        }
-                    }
-                }.awaitAll()
-            }
-
-            val seen = HashSet<String>()
-            val deduped = ArrayList<Track>(20)
-            for (item in resolved.filterNotNull()) {
-                if (seen.add(item.videoId)) {
-                    deduped.add(item)
-                    if (deduped.size >= 20) break
-                }
-            }
-
-            if (deduped.isNotEmpty()) {
-                cache[kind] = CachedChart(deduped, now)
-                deduped
-            } else {
-                YouTubeMusicClient.vietnamChart().mapIndexed { idx, t -> t.copy(chartRank = idx + 1) }
-            }
+            cache[kind] = CachedChart(rawEntries, now)
+            spawnBackgroundFullResolve(kind, rawEntries)
+            assembleChartList(rawEntries)
         }
 }

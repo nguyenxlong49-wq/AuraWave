@@ -2,11 +2,12 @@ package dev.aurawave.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpotifyChartClientTest {
     @Test
-    fun parsesKworbUtf8DailyStreamsAndMergesSpotifyEmbedDuration() {
+    fun parsesKworbUtf8DailyStreamsAndMergesEmbedDuration() {
         val kworbHtml = """
             <html><body><table><tbody>
             <tr><td class="np">1</td>
@@ -19,7 +20,7 @@ class SpotifyChartClientTest {
             </tbody></table></body></html>
         """.trimIndent()
 
-        val kworb = SpotifyChartClient.parseKworbDailyHtml(kworbHtml, 10)
+        val kworb = SpotifyChartClient.parseKworbDailyHtml(kworbHtml, 100)
         assertEquals(1, kworb.size)
         assertEquals(1, kworb[0].rank)
         assertEquals("+2", kworb[0].rankChange)
@@ -29,8 +30,12 @@ class SpotifyChartClientTest {
         assertEquals(160_786L, kworb[0].dailyStreams)
         assertEquals(35_104_351L, kworb[0].totalStreams)
 
+        val virtId = SpotifyChartClient.virtualChartVideoId(kworb[0])
+        assertEquals(11, virtId.length)
+        assertTrue(virtId.startsWith("sp_"))
+
         val embedHtml = """<!DOCTYPE html><html><body><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"trackList":[{"uri":"spotify:track:6ELX356o21U28T73ZxruUj","title":"Tìm Em (feat. Bảo Anh)","subtitle":"Hngle,\u00a0Bảo Anh","duration":274589}]}}}}}}</script></body></html>"""
-        val embed = SpotifyChartClient.parseSpotifyEmbedHtml(embedHtml, 10)
+        val embed = SpotifyChartClient.parseSpotifyEmbedHtml(embedHtml, 100)
         assertEquals(1, embed.size)
         assertEquals(274, embed[0].durationSec)
 

@@ -396,9 +396,9 @@ object YouTubeMusicClient {
         }.getOrDefault(emptyList<String>() to emptyList())
     }
 
-    suspend fun searchSongs(query: String, limit: Int = 18): List<Track> = withContext(Dispatchers.IO) {
-        if (query.isBlank()) return@withContext emptyList()
-        runCatching {
+    fun searchSongsBlocking(query: String, limit: Int = 18): List<Track> {
+        if (query.isBlank()) return emptyList()
+        return runCatching {
             val payload = JSONObject()
                 .put("query", query)
                 .put("params", "EgWKAQIIAWoMEAMQBBAJEAoQBRAV")
@@ -412,6 +412,10 @@ object YouTubeMusicClient {
             }
             results.values.sortedByDescending { it.isVerified }
         }.getOrDefault(emptyList())
+    }
+
+    suspend fun searchSongs(query: String, limit: Int = 18): List<Track> = withContext(Dispatchers.IO) {
+        searchSongsBlocking(query, limit)
     }
 
     suspend fun fetchRadioMix(seedVideoId: String, limit: Int = 12): List<Track> = withContext(Dispatchers.IO) {
@@ -532,6 +536,14 @@ object YouTubeMusicClient {
      */
     fun resolveStreamBlocking(videoId: String, forceRefresh: Boolean = false): ResolvedAudioStream? {
         if (videoId.length != 11) return null
+        val targetVid = if (videoId.startsWith("sp_")) {
+            SpotifyChartClient.resolveVirtualIdBlocking(videoId) ?: return null
+        } else {
+            videoId
+        }
+        if (targetVid != videoId) {
+            return resolveStreamBlocking(targetVid, forceRefresh)
+        }
         val now = System.currentTimeMillis()
         if (!forceRefresh) {
             val cached = streamCache[videoId]

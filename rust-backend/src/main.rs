@@ -175,7 +175,10 @@ async fn owasp_masvs_guard(
 
         let authorized = if let Some(ht) = header_tok {
             constant_time_token_matches(&state.session_token, ht)
-        } else if path.starts_with("/api/stream/") || path == "/api/img" {
+        } else if path.starts_with("/api/stream/")
+            || path == "/api/img"
+            || path.starts_with("/api/chart-cover/")
+        {
             // <audio> and <img> tags pass ephemeral token via ?awt= query param
             extract_awt_from_query(req.uri().query())
                 .map(|qt| constant_time_token_matches(&state.session_token, &qt))
@@ -208,7 +211,10 @@ async fn owasp_masvs_guard(
     // Setting `same-site` causes Chromium ORB/CORP to block `<audio>` (`no-cors` cross-scheme)
     // with `MEDIA_ELEMENT_ERROR: Format error`. Authenticated media endpoints (already protected
     // by our 256-bit constant-time `awt` session token) must send `cross-origin`.
-    if path.starts_with("/api/stream/") || path == "/api/img" {
+    if path.starts_with("/api/stream/")
+        || path == "/api/img"
+        || path.starts_with("/api/chart-cover/")
+    {
         headers.insert(
             header::HeaderName::from_static("cross-origin-resource-policy"),
             HeaderValue::from_static("cross-origin"),
@@ -396,7 +402,7 @@ async fn api_home(State(state): State<SharedState>) -> impl IntoResponse {
                     .await
                     .ok()
                     .unwrap_or_default();
-            tracks.truncate(12);
+            tracks.truncate(24);
             HomeSection {
                 id: (*id).to_string(),
                 title: (*title).to_string(),
@@ -460,6 +466,7 @@ async fn api_home(State(state): State<SharedState>) -> impl IntoResponse {
 
 #[derive(Deserialize)]
 struct ChartsQuery {
+    region: Option<String>,
     source: Option<String>,
     refresh: Option<bool>,
 }
@@ -468,10 +475,11 @@ async fn api_charts(
     State(state): State<SharedState>,
     Query(q): Query<ChartsQuery>,
 ) -> Response {
-    let requested = spotify_charts::ChartSource::from_param(q.source.as_deref());
+    let param = q.region.as_deref().or(q.source.as_deref());
+    let requested = spotify_charts::ChartRegion::from_param(param);
     let force_refresh = q.refresh.unwrap_or(false);
-    let (actual_source, tracks) = tokio::time::timeout(
-        Duration::from_secs(20),
+    let (actual_region, tracks) = tokio::time::timeout(
+        Duration::from_secs(18),
         spotify_charts::fetch_chart_tracks(&state, requested, force_refresh),
     )
     .await
@@ -480,25 +488,51 @@ async fn api_charts(
     if tracks.is_empty() {
         return (
             StatusCode::BAD_GATEWAY,
-            Json(json!({ "error": "Chart unavailable", "source": requested.as_str() })),
+            Json(json!({ "error": "Chart unavailable", "region": requested.as_str() })),
         )
             .into_response();
     }
     Json(json!({
-        "source": actual_source.as_str(),
-        "title": actual_source.title(),
+        "region": actual_region.as_str(),
+        "title": actual_region.title(),
         "tracks": tracks
     }))
     .into_response()
 }
 
+async fn api_chart_cover(
+    State(state): State<SharedState>,
+    AxumPath(raw_id): AxumPath<String>,
+) -> Response {
+    let vid = sanitize_video_id(&raw_id);
+    if vid.is_empty() || !vid.starts_with("sp_") {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(cover_url) = spotify_charts::resolve_chart_cover_url(&state, &vid).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    api_img(State(state), Query(ImgQuery { u: Some(cover_url) })).await
+}
+
 async fn api_download(State(state): State<SharedState>, Json(track): Json<TrackMeta>) -> Response {
     let original_id = track.video_id.clone();
-    let Some(track) = sanitize_track(track) else {
+    let Some(mut track) = sanitize_track(track) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
     if original_id.len() != 11 || original_id != track.video_id {
         return StatusCode::BAD_REQUEST.into_response();
+    }
+    if track.video_id.starts_with("sp_") {
+        let Some(real_track) =
+            spotify_charts::resolve_virtual_video_id(&state, &track.video_id).await
+        else {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "error": "Unable to resolve audio track" })),
+            )
+                .into_response();
+        };
+        track = real_track;
     }
     let meta_for_export = track.clone();
     match stream::ensure_full_file_cached(
@@ -648,7 +682,17 @@ async fn api_prewarm(
         let ti = sanitize_text(&item.title.unwrap_or_default(), 160);
         let ar = sanitize_text(&item.artist.unwrap_or_default(), 140);
         tokio::spawn(async move {
-            stream::prewarm_track(st, vid, ti, ar).await;
+            let eff_vid = if vid.starts_with("sp_") {
+                spotify_charts::resolve_virtual_video_id(&st, &vid)
+                    .await
+                    .map(|t| t.video_id)
+                    .unwrap_or_default()
+            } else {
+                vid
+            };
+            if !eff_vid.is_empty() {
+                stream::prewarm_track(st, eff_vid, ti, ar).await;
+            }
         });
     }
 
@@ -696,7 +740,9 @@ async fn api_img(State(state): State<SharedState>, Query(q): Query<ImgQuery>) ->
         && (host.ends_with(".ytimg.com")
             || host == "ytimg.com"
             || host.ends_with(".googleusercontent.com")
-            || host.ends_with(".ggpht.com"));
+            || host.ends_with(".ggpht.com")
+            || host.ends_with(".scdn.co")
+            || host.ends_with(".spotifycdn.com"));
     if !allowed {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -740,9 +786,36 @@ async fn api_stream(
     Query(q): Query<StreamMetaQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let video_id = sanitize_video_id(&raw_id);
+    let mut video_id = sanitize_video_id(&raw_id);
     if video_id.is_empty() {
         return StatusCode::BAD_REQUEST.into_response();
+    }
+
+    if video_id.starts_with("sp_") {
+        if let Some(real_track) = spotify_charts::resolve_virtual_video_id(&state, &video_id).await
+        {
+            return stream::serve_audio_stream(
+                state,
+                real_track.video_id.clone(),
+                real_track,
+                headers,
+            )
+            .await;
+        }
+        let fallback_title = sanitize_text(&q.title.clone().unwrap_or_default(), 180);
+        let fallback_artist = sanitize_text(&q.artist.clone().unwrap_or_default(), 140);
+        if !fallback_title.is_empty() {
+            let searched = ytmusic::search_songs(
+                &state,
+                &format!("{} {}", fallback_title, fallback_artist),
+            )
+            .await;
+            if let Some(found) = searched.into_iter().next() {
+                video_id = found.video_id.clone();
+                return stream::serve_audio_stream(state, video_id, found, headers).await;
+            }
+        }
+        return StatusCode::BAD_GATEWAY.into_response();
     }
 
     let meta = TrackMeta {
@@ -924,16 +997,15 @@ async fn main() {
 
     let initial_taste = recommend::load_or_migrate_taste_profile(&vault, &legacy_taste_file);
 
-    // Force IPv4 local bind (0.0.0.0) + Rustls TLS 1.2/1.3 certificate validation (MASVS-NETWORK-1)
+    // Native OS dual-stack (IPv6 + IPv4) + Rustls TLS 1.2/1.3 certificate validation (MASVS-NETWORK-1)
     let http = reqwest::Client::builder()
-        .local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
         .pool_max_idle_per_host(24)
         .pool_idle_timeout(Duration::from_secs(45))
         .tcp_keepalive(Duration::from_secs(30))
-        .connect_timeout(Duration::from_secs(8))
+        .connect_timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::limited(6))
         .build()
-        .expect("Failed to build IPv4 TLS HTTP client");
+        .expect("Failed to build TLS HTTP client");
 
     let mut initial_known = HashMap::new();
     for t in ytmusic::starter_tracks() {
@@ -973,6 +1045,7 @@ async fn main() {
     });
     stream::reconcile_ghost_stream_entries(&state);
     stream::prune_ephemeral_stream_tmp(&state.stream_tmp_dir, 6);
+    spotify_charts::spawn_startup_chart_warmup(state.clone());
     logger::info(&state, "AuraWave Rust backend initialized");
 
     // Strict Loopback + Configured Container CORS Policy (blocks arbitrary external websites / DNS rebinding!)
@@ -1018,6 +1091,7 @@ async fn main() {
         .route("/api/discover", get(api_discover))
         .route("/api/home", get(api_home))
         .route("/api/charts", get(api_charts))
+        .route("/api/chart-cover/:virtual_id", get(api_chart_cover))
         .route("/api/download", post(api_download))
         .route("/api/search", get(api_search))
         .route("/api/suggest-keywords", get(api_suggest_keywords))

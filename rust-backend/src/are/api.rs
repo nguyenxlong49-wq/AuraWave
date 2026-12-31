@@ -402,7 +402,7 @@ async fn v1_rec_for_you(
         Err(resp) => return resp,
     };
 
-    let limit = params.limit.unwrap_or(18).clamp(1, 50);
+    let limit = params.limit.unwrap_or(48).clamp(1, 100);
     let offset = params.offset.unwrap_or(0).min(200);
     let local_hour = resolve_hour(params.hour);
     let cache_key = format!("are:recs:{}:for_you:{}:{}:{}", user_id, limit, offset, local_hour);
@@ -534,7 +534,7 @@ async fn build_because_you_listened_shelf(
 
     let mut sim_ctx = base_ctx.clone();
     sim_ctx.surface = RecommendationSurface::Radio;
-    sim_ctx.limit = 6;
+    sim_ctx.limit = 20;
     sim_ctx.offset = 0;
 
     let (seed, cands) = state
@@ -651,7 +651,7 @@ async fn serve_taste_surface(
         Err(resp) => return resp,
     };
 
-    let limit = params.limit.unwrap_or(14).clamp(1, 50);
+    let limit = params.limit.unwrap_or(30).clamp(1, 100);
     let offset = params.offset.unwrap_or(0).min(200);
     let local_hour = resolve_hour(params.hour);
     let cache_key = format!(
@@ -835,7 +835,7 @@ async fn serve_seed_surface(
         Err(e) => return are_err_to_response(e),
     };
 
-    let limit = params.limit.unwrap_or(12).clamp(1, 50);
+    let limit = params.limit.unwrap_or(24).clamp(1, 100);
     let offset = params.offset.unwrap_or(0).min(200);
     let local_hour = resolve_hour(params.hour);
 

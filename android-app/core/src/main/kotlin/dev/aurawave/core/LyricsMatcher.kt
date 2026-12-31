@@ -12,6 +12,7 @@ object LyricsMatcher {
         title.replace("đi chốn với anh", "Đưa Nhau Đi Trốn", ignoreCase = true)
             .replace("đi trốn với anh", "Đưa Nhau Đi Trốn", ignoreCase = true)
             .replace("đi chốn", "đi trốn", ignoreCase = true)
+            .replace(Regex("""(?i)\bkẻ say tình\s+1\b"""), "Kẻ Say Tình")
 
     fun cleanQueryTitle(title: String): String {
         return applyAliases(title)
@@ -19,6 +20,7 @@ object LyricsMatcher {
             .substringBefore(" // ")
             .replace(Regex("""\([^)]*\)|\[[^]]*]"""), " ")
             .replace(Regex("""(?i)\b(ft\.?|feat\.?|featuring)\b.*$"""), " ")
+            .replace(Regex("""(?i)-\s*skynote.*$"""), " ")
             .replace(Regex("""(?i)official (music video|audio|lyric video|mv)|\bmv\b"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
@@ -27,6 +29,7 @@ object LyricsMatcher {
     fun cleanLeadArtist(artist: String): String {
         val raw = artist.split(',', ';', '&', '•')
             .firstOrNull()
+            ?.replace(Regex("""(?i)\s+(và|ft\.?|feat\.?|x)\s+.*$"""), "")
             ?.replace(Regex("""(?i)\s*-\s*topic$"""), "")
             ?.replace(Regex("""(?i)\s*official$"""), "")
             ?.trim()
@@ -42,7 +45,6 @@ object LyricsMatcher {
         if (left.isBlank()) return true
         if (right.isBlank()) return false
         if (left == right) return true
-        // Allow "den" <-> "den vau" or "son tung" <-> "son tung m tp" when one is a word-boundary prefix
         val leftPadded = " $left "
         val rightPadded = " $right "
         if (left.length >= 3 && rightPadded.contains(leftPadded)) return true
@@ -57,19 +59,19 @@ object LyricsMatcher {
             coreTitle(it.title) == title &&
                 it.syncedLyrics.isNotBlank() &&
                 artistMatches(track.artist, it.artist) &&
-                (track.durationSec <= 20 || it.duration <= 20 || kotlin.math.abs(it.duration - track.durationSec) <= 25)
+                (track.durationSec <= 20 || it.duration <= 20 || kotlin.math.abs(it.duration - track.durationSec) <= 12)
         }.minByOrNull {
             val durationDelta = if (track.durationSec > 20 && it.duration > 20) {
                 kotlin.math.abs(it.duration - track.durationSec)
-            } else 12.0
+            } else 10.0
             val exactArtistBonus = if (TrackClassifier.fold(it.artist) == TrackClassifier.fold(track.artist)) 0.0 else 4.0
-            durationDelta * 3.0 + exactArtistBonus + versionPenalty(track.title, it.title)
+            durationDelta * 3.2 + exactArtistBonus + versionPenalty(track.title, it.title)
         }
     }
 
     private fun versionPenalty(a: String, b: String): Double {
         val left = TrackClassifier.fold(a).split(" ")
         val right = TrackClassifier.fold(b).split(" ")
-        return listOf("chill", "remix", "lofi", "live", "acoustic").count { (it in left) != (it in right) } * 25.0
+        return listOf("chill", "remix", "lofi", "live", "acoustic", "skynote").count { (it in left) != (it in right) } * 25.0
     }
 }

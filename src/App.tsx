@@ -1,5 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Pause, Shuffle, Clock3, Sparkles, RefreshCw, Radio, BadgeCheck } from 'lucide-react';
+import {
+  Play,
+  Pause,
+  Shuffle,
+  Clock3,
+  Sparkles,
+  RefreshCw,
+  Radio,
+  BadgeCheck,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react';
 import {
   CollectionMeta,
   HomeSection,
@@ -16,6 +27,7 @@ import {
   consumeAndScrubLegacyLocalStorage,
   diagnoseStreamFailure,
   fetchVaultState,
+  getSessionToken,
   greeting,
   prewarmTracks,
   saveVaultState,
@@ -56,41 +68,16 @@ const LEGACY_FAVORITES_KEY = 'aurawave_favorites_v1';
 const LEGACY_RECENT_TRACKS_KEY = 'aurawave_recent_tracks_v1';
 const LEGACY_LYRIC_OFFSETS_KEY = 'aurawave_lyric_offsets_v1';
 
-const CHART_SOURCE_BY_COLLECTION: Record<string, string> = {
-  'spotify-vn': 'spotify-vn',
-  'spotify-global': 'spotify-global',
-  'chart-vn': 'ytmusic-vn',
-};
-
 const COLLECTIONS: CollectionMeta[] = [
   {
-    id: 'spotify-vn',
-    title: 'BXH Lượt Nghe Spotify VN',
-    kindLabel: 'Spotify Charts · Top Việt Nam',
+    id: 'charts',
+    title: 'Bảng xếp hạng',
+    kindLabel: 'Xếp hạng lượt nghe',
     description:
-      'Top ca khúc có lượt stream cao nhất mỗi ngày trên Spotify Việt Nam — phát trọn bài chất lượng gốc.',
-    gradient: ['#1db954', '#064e3b'],
+      '100 ca khúc có lượt nghe cao nhất mỗi ngày — cập nhật liên tục.',
+    gradient: ['#10b981', '#0f4c81'],
     icon: 'wave',
-    query: 'chart:spotify-vn',
-  },
-  {
-    id: 'spotify-global',
-    title: 'BXH Lượt Nghe Spotify Global',
-    kindLabel: 'Spotify Charts · Top Toàn Cầu',
-    description:
-      'Bảng xếp hạng những bài hát có lượt nghe hàng ngày cao nhất thế giới trên Spotify.',
-    gradient: ['#059669', '#0f4c81'],
-    icon: 'wave',
-    query: 'chart:spotify-global',
-  },
-  {
-    id: 'chart-vn',
-    title: 'BXH YouTube Music VN',
-    kindLabel: 'YouTube Music · Việt Nam',
-    description: 'Danh sách nhạc thịnh hành khu vực Việt Nam trên YouTube Music.',
-    gradient: ['#b91c63', '#f59e0b'],
-    icon: 'wave',
-    query: 'chart:ytmusic-vn',
+    query: 'charts',
   },
   {
     id: 'for-you',
@@ -181,6 +168,85 @@ function hexToRgbTuple(hex: string): string {
   return `${r}, ${g}, ${b}`;
 }
 
+function hydrateTrackCovers(tracks: Track[]): Track[] {
+  const tok = getSessionToken();
+  return tracks.map((t) => {
+    if (t.coverUrl && t.coverUrl.startsWith('/api/chart-cover/')) {
+      const sep = t.coverUrl.includes('?') ? '&' : '?';
+      const authSuffix = tok ? `${sep}awt=${encodeURIComponent(tok)}` : '';
+      return { ...t, coverUrl: `${API_BASE}${t.coverUrl}${authSuffix}` };
+    }
+    return t;
+  });
+}
+
+const HorizontalCarousel: React.FC<{
+  children: React.ReactNode;
+  ariaLabel?: string;
+}> = ({ children, ariaLabel }) => {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [canLeft, setCanLeft] = useState(false);
+  const [canRight, setCanRight] = useState(true);
+
+  const syncEdges = useCallback(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    setCanLeft(el.scrollLeft > 6);
+    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 6);
+  }, []);
+
+  useEffect(() => {
+    syncEdges();
+    const t = window.setTimeout(syncEdges, 120);
+    window.addEventListener('resize', syncEdges);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener('resize', syncEdges);
+    };
+  }, [children, syncEdges]);
+
+  const slideBy = (dir: -1 | 1) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const step = Math.max(360, Math.round(el.clientWidth * 0.72));
+    el.scrollBy({ left: dir * step, behavior: 'smooth' });
+  };
+
+  return (
+    <div className={styles.carouselOuter} aria-label={ariaLabel}>
+      <div className={styles.carouselControlsRow}>
+        <button
+          type="button"
+          className={styles.carouselArrowBtn}
+          disabled={!canLeft}
+          onClick={() => slideBy(-1)}
+          aria-label="Trượt sang trái"
+          title="Trượt sang trái"
+        >
+          <ChevronLeft size={16} />
+        </button>
+        <button
+          type="button"
+          className={styles.carouselArrowBtn}
+          disabled={!canRight}
+          onClick={() => slideBy(1)}
+          aria-label="Trượt sang phải"
+          title="Trượt sang phải"
+        >
+          <ChevronRight size={16} />
+        </button>
+      </div>
+      <div
+        ref={trackRef}
+        className={styles.carouselTrack}
+        onScroll={syncEdges}
+      >
+        {children}
+      </div>
+    </div>
+  );
+};
+
 export const App: React.FC = () => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
@@ -213,6 +279,7 @@ export const App: React.FC = () => {
   }, []);
 
   const [homeFilter, setHomeFilter] = useState<'all' | 'vn' | 'intl'>('all');
+  const [chartRegion, setChartRegion] = useState<'vn' | 'global'>('vn');
   const [homeSections, setHomeSections] = useState<HomeSection[]>([]);
   const [homeLoading, setHomeLoading] = useState(true);
 
@@ -300,9 +367,9 @@ export const App: React.FC = () => {
     setAreError(null);
     try {
       const [fyRes, dmRes, discRes] = await Promise.allSettled([
-        fetchAreForYou(12, force),
-        fetchAreSurfaceTracks('daily-mix', 14, force),
-        fetchAreSurfaceTracks('discover', 14, force),
+        fetchAreForYou(100, force),
+        fetchAreSurfaceTracks('daily-mix', 35, force),
+        fetchAreSurfaceTracks('discover', 35, force),
       ]);
       if (fyRes.status === 'fulfilled') {
         setAreForYouTracks(fyRes.value.tracks);
@@ -526,7 +593,7 @@ export const App: React.FC = () => {
     if (!currentTrack?.videoId) return;
     let cancelled = false;
     setAreSimilarLoading(true);
-    fetchAreSeededTracks('similar', currentTrack.videoId, 6)
+    fetchAreSeededTracks('similar', currentTrack.videoId, 24)
       .then((res) => {
         if (!cancelled) {
           setAreSimilarShelf({
@@ -546,36 +613,80 @@ export const App: React.FC = () => {
     };
   }, [currentTrack?.videoId, currentTrack?.title]);
 
+  // High-precision 60ms lyric clock while audio is actively playing (eliminates 300ms timeupdate lag)
+  useEffect(() => {
+    if (!isPlaying) return;
+    const id = window.setInterval(() => {
+      const audio = audioRef.current;
+      if (audio && !audio.paused && Number.isFinite(audio.currentTime)) {
+        setCurrentTime(audio.currentTime);
+      }
+    }, 60);
+    return () => window.clearInterval(id);
+  }, [isPlaying]);
+
+  const loadChartsRegion = useCallback(
+    async (region: 'vn' | 'global', forceRefresh = false) => {
+      const cacheKey = `charts:${region}`;
+      setPlaylistLoadingId('charts');
+      try {
+        const res = await apiFetch(
+          `/api/charts?region=${region}${forceRefresh ? '&refresh=true' : ''}`
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        const tracks = Array.isArray(data?.tracks)
+          ? hydrateTrackCovers(data.tracks)
+          : [];
+        if (tracks.length > 0) {
+          setPlaylistCache((prev) => ({ ...prev, [cacheKey]: tracks }));
+        }
+      } catch {
+        // Keep previous cache intact and allow user retry
+      } finally {
+        setPlaylistLoadingId((cur) => (cur === 'charts' ? null : cur));
+      }
+    },
+    []
+  );
+
   // Load curated collection tracks when visiting a query-backed collection
   useEffect(() => {
     if (activeView.kind !== 'collection') return;
     const meta = COLLECTIONS.find((c) => c.id === activeView.id);
-    if (!meta?.query || playlistCache[meta.id]) return;
+    if (!meta?.query) return;
+
+    if (meta.id === 'charts') {
+      const cacheKey = `charts:${chartRegion}`;
+      if (!playlistCache[cacheKey] || playlistCache[cacheKey].length === 0) {
+        loadChartsRegion(chartRegion, false);
+      }
+      return;
+    }
+
+    if (playlistCache[meta.id] && playlistCache[meta.id].length > 0) return;
 
     let cancelled = false;
     setPlaylistLoadingId(meta.id);
-    const chartSource = CHART_SOURCE_BY_COLLECTION[meta.id];
-    const endpoint = chartSource
-      ? `/api/charts?source=${encodeURIComponent(chartSource)}`
-      : `/api/search?q=${encodeURIComponent(meta.query)}`;
-    apiFetch(endpoint)
+    apiFetch(`/api/search?q=${encodeURIComponent(meta.query)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (!cancelled) {
-          setPlaylistCache((prev) => ({ ...prev, [meta.id]: Array.isArray(data?.tracks) ? data.tracks : [] }));
+        const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
+        if (!cancelled && tracks.length > 0) {
+          setPlaylistCache((prev) => ({ ...prev, [meta.id]: tracks }));
         }
       })
-      .catch(() => {
-        if (!cancelled) setPlaylistCache((prev) => ({ ...prev, [meta.id]: [] }));
-      })
+      .catch(() => {})
       .finally(() => {
-        if (!cancelled) setPlaylistLoadingId(null);
+        if (!cancelled) {
+          setPlaylistLoadingId((cur) => (cur === meta.id ? null : cur));
+        }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [activeView, playlistCache]);
+  }, [activeView, chartRegion, playlistCache, loadChartsRegion]);
 
   const handleSearch = useCallback(
     async (q: string, syncInput = true) => {
@@ -915,10 +1026,17 @@ export const App: React.FC = () => {
     return homeSections;
   }, [homeSections, homeFilter]);
 
-  const forYouDisplayTracks = useMemo(
-    () => (areForYouTracks.length > 0 ? areForYouTracks : recommendations.tracks),
-    [areForYouTracks, recommendations.tracks]
-  );
+  const forYouDisplayTracks = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: Track[] = [];
+    for (const t of [...areForYouTracks, ...recommendations.tracks]) {
+      if (!t?.videoId || seen.has(t.videoId)) continue;
+      seen.add(t.videoId);
+      merged.push(t);
+      if (merged.length >= 100) break;
+    }
+    return merged;
+  }, [areForYouTracks, recommendations.tracks]);
 
   const combinedSmartMixes = useMemo(() => {
     const base = [...(recommendations.smartPlaylists || [])];
@@ -948,17 +1066,24 @@ export const App: React.FC = () => {
     return base;
   }, [recommendations.smartPlaylists, areDailyMixTracks, areDiscoverTracks]);
 
+  const activeChartTracks = useMemo(
+    () => playlistCache[`charts:${chartRegion}`] || [],
+    [playlistCache, chartRegion]
+  );
+
   const collectionCounts: Record<string, number> = useMemo(
     () => ({
+      ...(Object.fromEntries(
+        Object.entries(playlistCache).map(([k, v]) => [k, v.length])
+      ) as Record<string, number>),
+      charts: activeChartTracks.length || undefined,
       'for-you': forYouDisplayTracks.length,
       liked: favorites.length,
       offline: cachedTracks.length,
       recent: recentTracks.length,
-      ...(Object.fromEntries(
-        Object.entries(playlistCache).map(([k, v]) => [k, v.length])
-      ) as Record<string, number>),
-    }),
+    } as Record<string, number>),
     [
+      activeChartTracks.length,
       forYouDisplayTracks.length,
       favorites.length,
       cachedTracks.length,
@@ -987,14 +1112,33 @@ export const App: React.FC = () => {
     const meta =
       COLLECTIONS.find((c) => c.id === activeView.id) || COLLECTIONS[0];
     let tracks: Track[] = [];
-    if (meta.id === 'for-you') tracks = forYouDisplayTracks;
+    if (meta.id === 'charts') tracks = activeChartTracks;
+    else if (meta.id === 'for-you') tracks = forYouDisplayTracks;
     else if (meta.id === 'liked') tracks = favorites;
     else if (meta.id === 'offline') tracks = cachedTracks;
     else if (meta.id === 'recent') tracks = recentTracks;
     else tracks = playlistCache[meta.id] || [];
-    return { meta, tracks };
+    return {
+      meta:
+        meta.id === 'charts'
+          ? {
+              ...meta,
+              kindLabel:
+                chartRegion === 'global'
+                  ? 'Xếp hạng lượt nghe · Toàn cầu'
+                  : 'Xếp hạng lượt nghe · Trong nước',
+              description:
+                chartRegion === 'global'
+                  ? '100 ca khúc được nghe nhiều nhất mỗi ngày trên toàn cầu.'
+                  : '100 ca khúc được nghe nhiều nhất mỗi ngày trong nước.',
+            }
+          : meta,
+      tracks,
+    };
   }, [
     activeView,
+    activeChartTracks,
+    chartRegion,
     forYouDisplayTracks,
     combinedSmartMixes,
     favorites,
@@ -1061,27 +1205,13 @@ export const App: React.FC = () => {
                       type="button"
                       className={styles.filterChip}
                       style={{
-                        borderColor: 'rgba(30, 215, 96, 0.42)',
-                        background: 'rgba(29, 185, 84, 0.14)',
-                        color: '#d9fbe5',
+                        borderColor: 'rgba(110, 231, 183, 0.38)',
+                        background: 'rgba(16, 185, 129, 0.14)',
+                        color: 'var(--color-text-primary)',
                       }}
-                      onClick={() => navigateTo({ kind: 'collection', id: 'spotify-vn' })}
+                      onClick={() => navigateTo({ kind: 'collection', id: 'charts' })}
                     >
-                      BXH Lượt Nghe Spotify VN
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.filterChip}
-                      onClick={() => navigateTo({ kind: 'collection', id: 'spotify-global' })}
-                    >
-                      Spotify Top Global
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.filterChip}
-                      onClick={() => navigateTo({ kind: 'collection', id: 'chart-vn' })}
-                    >
-                      BXH YouTube VN
+                      Bảng xếp hạng
                     </button>
                     <button
                       type="button"
@@ -1194,7 +1324,7 @@ export const App: React.FC = () => {
                           </button>
                         </div>
 
-                        <div className={styles.smartGrid}>
+                        <HorizontalCarousel ariaLabel="Daily Mix và Discover Weekly">
                           {combinedSmartMixes.map((sp) => {
                             const colId = `smart:${sp.id}`;
                             const isThisPlaying =
@@ -1204,83 +1334,85 @@ export const App: React.FC = () => {
                               .filter(Boolean)
                               .slice(0, 4);
                             return (
-                              <div
-                                key={sp.id}
-                                role="button"
-                                tabIndex={0}
-                                className={styles.smartCard}
-                                style={{
-                                  background: `linear-gradient(145deg, rgba(${hexToRgbTuple(
-                                    sp.gradient[0]
-                                  )}, 0.28) 0%, rgba(${hexToRgbTuple(
-                                    sp.gradient[1]
-                                  )}, 0.16) 55%, rgba(255,255,255,0.03) 100%)`,
-                                }}
-                                onClick={() =>
-                                  navigateTo({ kind: 'collection', id: colId })
-                                }
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    navigateTo({ kind: 'collection', id: colId });
+                              <div key={sp.id} className={styles.carouselSlideWide}>
+                                <div
+                                  role="button"
+                                  tabIndex={0}
+                                  className={styles.smartCard}
+                                  style={{
+                                    height: '100%',
+                                    background: `linear-gradient(145deg, rgba(${hexToRgbTuple(
+                                      sp.gradient[0]
+                                    )}, 0.28) 0%, rgba(${hexToRgbTuple(
+                                      sp.gradient[1]
+                                    )}, 0.16) 55%, rgba(255,255,255,0.03) 100%)`,
+                                  }}
+                                  onClick={() =>
+                                    navigateTo({ kind: 'collection', id: colId })
                                   }
-                                }}
-                              >
-                                <div className={styles.smartCardTop}>
-                                  <div className={styles.smartMosaic}>
-                                    {covers.length >= 4 ? (
-                                      covers.map((url, idx) => (
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      navigateTo({ kind: 'collection', id: colId });
+                                    }
+                                  }}
+                                >
+                                  <div className={styles.smartCardTop}>
+                                    <div className={styles.smartMosaic}>
+                                      {covers.length >= 4 ? (
+                                        covers.map((url, idx) => (
+                                          <img
+                                            key={idx}
+                                            src={url}
+                                            alt=""
+                                            className={styles.smartMosaicImg}
+                                          />
+                                        ))
+                                      ) : covers[0] ? (
                                         <img
-                                          key={idx}
-                                          src={url}
-                                          alt=""
-                                          className={styles.smartMosaicImg}
+                                          src={covers[0]}
+                                          alt={sp.title}
+                                          className={styles.smartMosaicSingle}
                                         />
-                                      ))
-                                    ) : covers[0] ? (
-                                      <img
-                                        src={covers[0]}
-                                        alt={sp.title}
-                                        className={styles.smartMosaicSingle}
-                                      />
-                                    ) : null}
+                                      ) : null}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      className={`${styles.smartPlayBtn} ${
+                                        isThisPlaying ? styles.smartPlayBtnVisible : ''
+                                      }`}
+                                      title={`Phát ${sp.title}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (!sp.tracks.length) return;
+                                        if (isThisPlaying) {
+                                          handleTogglePlay();
+                                        } else {
+                                          playTrack(sp.tracks[0], sp.tracks, colId);
+                                        }
+                                      }}
+                                    >
+                                      {isThisPlaying ? (
+                                        <Pause size={18} fill="currentColor" />
+                                      ) : (
+                                        <Play
+                                          size={18}
+                                          fill="currentColor"
+                                          style={{ marginLeft: 2 }}
+                                        />
+                                      )}
+                                    </button>
                                   </div>
-                                  <button
-                                    type="button"
-                                    className={`${styles.smartPlayBtn} ${
-                                      isThisPlaying ? styles.smartPlayBtnVisible : ''
-                                    }`}
-                                    title={`Phát ${sp.title}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      if (!sp.tracks.length) return;
-                                      if (isThisPlaying) {
-                                        handleTogglePlay();
-                                      } else {
-                                        playTrack(sp.tracks[0], sp.tracks, colId);
-                                      }
-                                    }}
-                                  >
-                                    {isThisPlaying ? (
-                                      <Pause size={18} fill="currentColor" />
-                                    ) : (
-                                      <Play
-                                        size={18}
-                                        fill="currentColor"
-                                        style={{ marginLeft: 2 }}
-                                      />
-                                    )}
-                                  </button>
-                                </div>
 
-                                <span className={styles.smartBadge}>
-                                  {sp.badge} · {sp.tracks.length} bài
-                                </span>
-                                <div className={styles.smartTitle}>{sp.title}</div>
-                                <div className={styles.smartSub}>{sp.subtitle}</div>
+                                  <span className={styles.smartBadge}>
+                                    {sp.badge} · {sp.tracks.length} bài
+                                  </span>
+                                  <div className={styles.smartTitle}>{sp.title}</div>
+                                  <div className={styles.smartSub}>{sp.subtitle}</div>
+                                </div>
                               </div>
                             );
                           })}
-                        </div>
+                        </HorizontalCarousel>
                       </section>
                     )}
 
@@ -1349,6 +1481,17 @@ export const App: React.FC = () => {
                         {forYouDisplayTracks.length > 0 && (
                           <button
                             type="button"
+                            className={styles.tasteRefreshBtn}
+                            onClick={() =>
+                              navigateTo({ kind: 'collection', id: 'for-you' })
+                            }
+                          >
+                            Xem tất cả ({forYouDisplayTracks.length} bài)
+                          </button>
+                        )}
+                        {forYouDisplayTracks.length > 0 && (
+                          <button
+                            type="button"
                             className={styles.tasteRadioBtn}
                             onClick={() =>
                               playTrack(
@@ -1393,23 +1536,24 @@ export const App: React.FC = () => {
                         </span>
                       </div>
                     ) : (
-                      <div className={styles.cardGrid}>
-                        {forYouDisplayTracks.slice(0, 6).map((track) => (
-                          <TrackCard
-                            key={track.videoId}
-                            track={track}
-                            isCurrent={currentTrack?.videoId === track.videoId}
-                            isPlaying={isPlaying}
-                            isCached={cachedIds.has(track.videoId)}
-                            isDownloading={downloadingIds.has(track.videoId)}
-                            onDownload={handleDownload}
-                            onDeleteDownload={handleDeleteDownload}
-                            onPlay={(t) =>
-                              playTrack(t, forYouDisplayTracks, 'for-you')
-                            }
-                          />
+                      <HorizontalCarousel ariaLabel="Dành Cho Bạn">
+                        {forYouDisplayTracks.map((track) => (
+                          <div key={track.videoId} className={styles.carouselSlide}>
+                            <TrackCard
+                              track={track}
+                              isCurrent={currentTrack?.videoId === track.videoId}
+                              isPlaying={isPlaying}
+                              isCached={cachedIds.has(track.videoId)}
+                              isDownloading={downloadingIds.has(track.videoId)}
+                              onDownload={handleDownload}
+                              onDeleteDownload={handleDeleteDownload}
+                              onPlay={(t) =>
+                                playTrack(t, forYouDisplayTracks, 'for-you')
+                              }
+                            />
+                          </div>
                         ))}
-                      </div>
+                      </HorizontalCarousel>
                     )}
                   </section>
 
@@ -1426,23 +1570,24 @@ export const App: React.FC = () => {
                           </span>
                         </div>
                       </div>
-                      <div className={styles.cardGrid}>
-                        {areBecauseShelf.tracks.slice(0, 6).map((track) => (
-                          <TrackCard
-                            key={track.videoId}
-                            track={track}
-                            isCurrent={currentTrack?.videoId === track.videoId}
-                            isPlaying={isPlaying}
-                            isCached={cachedIds.has(track.videoId)}
-                            isDownloading={downloadingIds.has(track.videoId)}
-                            onDownload={handleDownload}
-                            onDeleteDownload={handleDeleteDownload}
-                            onPlay={(t) =>
-                              playTrack(t, areBecauseShelf.tracks, 'because-you-listened')
-                            }
-                          />
+                      <HorizontalCarousel ariaLabel="Vì bạn đã nghe">
+                        {areBecauseShelf.tracks.map((track) => (
+                          <div key={track.videoId} className={styles.carouselSlide}>
+                            <TrackCard
+                              track={track}
+                              isCurrent={currentTrack?.videoId === track.videoId}
+                              isPlaying={isPlaying}
+                              isCached={cachedIds.has(track.videoId)}
+                              isDownloading={downloadingIds.has(track.videoId)}
+                              onDownload={handleDownload}
+                              onDeleteDownload={handleDeleteDownload}
+                              onPlay={(t) =>
+                                playTrack(t, areBecauseShelf.tracks, 'because-you-listened')
+                              }
+                            />
+                          </div>
                         ))}
-                      </div>
+                      </HorizontalCarousel>
                     </section>
                   )}
 
@@ -1480,23 +1625,24 @@ export const App: React.FC = () => {
                           ))}
                         </div>
                       ) : areSimilarShelf ? (
-                        <div className={styles.cardGrid}>
-                          {areSimilarShelf.tracks.slice(0, 6).map((track) => (
-                            <TrackCard
-                              key={track.videoId}
-                              track={track}
-                              isCurrent={currentTrack?.videoId === track.videoId}
-                              isPlaying={isPlaying}
-                              isCached={cachedIds.has(track.videoId)}
-                              isDownloading={downloadingIds.has(track.videoId)}
-                              onDownload={handleDownload}
-                              onDeleteDownload={handleDeleteDownload}
-                              onPlay={(t) =>
-                                playTrack(t, areSimilarShelf.tracks, 'similar-songs')
-                              }
-                            />
+                        <HorizontalCarousel ariaLabel="Bài hát tương tự">
+                          {areSimilarShelf.tracks.map((track) => (
+                            <div key={track.videoId} className={styles.carouselSlide}>
+                              <TrackCard
+                                track={track}
+                                isCurrent={currentTrack?.videoId === track.videoId}
+                                isPlaying={isPlaying}
+                                isCached={cachedIds.has(track.videoId)}
+                                isDownloading={downloadingIds.has(track.videoId)}
+                                onDownload={handleDownload}
+                                onDeleteDownload={handleDeleteDownload}
+                                onPlay={(t) =>
+                                  playTrack(t, areSimilarShelf.tracks, 'similar-songs')
+                                }
+                              />
+                            </div>
                           ))}
-                        </div>
+                        </HorizontalCarousel>
                       ) : null}
                     </section>
                   )}
@@ -1512,46 +1658,48 @@ export const App: React.FC = () => {
                           </span>
                         </div>
                       </div>
-                      <div className={styles.artistGrid}>
-                        {areArtists.slice(0, 6).map((artist) => (
-                          <button
-                            key={artist.artistId}
-                            type="button"
-                            className={styles.artistGlassCard}
-                            onClick={() => handleSearch(artist.name, true)}
-                            title={`Khám phá nhạc của ${artist.name}`}
-                          >
-                            {artist.sampleCoverUrl ? (
-                              <img
-                                src={artist.sampleCoverUrl}
-                                alt={artist.name}
-                                className={styles.artistAvatar}
-                                loading="lazy"
-                              />
-                            ) : (
-                              <span className={styles.artistAvatarFallback}>
-                                {artist.name.slice(0, 1).toUpperCase()}
-                              </span>
-                            )}
-                            <div className={styles.artistCardBody}>
-                              <span className={styles.artistCardName}>
-                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                  {artist.name}
+                      <HorizontalCarousel ariaLabel="Nghệ sĩ gợi ý">
+                        {areArtists.map((artist) => (
+                          <div key={artist.artistId} className={styles.carouselSlideArtist}>
+                            <button
+                              type="button"
+                              className={styles.artistGlassCard}
+                              style={{ width: '100%' }}
+                              onClick={() => handleSearch(artist.name, true)}
+                              title={`Khám phá nhạc của ${artist.name}`}
+                            >
+                              {artist.sampleCoverUrl ? (
+                                <img
+                                  src={artist.sampleCoverUrl}
+                                  alt={artist.name}
+                                  className={styles.artistAvatar}
+                                  loading="lazy"
+                                />
+                              ) : (
+                                <span className={styles.artistAvatarFallback}>
+                                  {artist.name.slice(0, 1).toUpperCase()}
                                 </span>
-                                {artist.verified && (
-                                  <BadgeCheck
-                                    size={13}
-                                    style={{ color: '#38bdf8', flexShrink: 0 }}
-                                  />
-                                )}
-                              </span>
-                              <span className={styles.artistCardReason}>
-                                {artist.explanation}
-                              </span>
-                            </div>
-                          </button>
+                              )}
+                              <div className={styles.artistCardBody}>
+                                <span className={styles.artistCardName}>
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                    {artist.name}
+                                  </span>
+                                  {artist.verified && (
+                                    <BadgeCheck
+                                      size={13}
+                                      style={{ color: '#38bdf8', flexShrink: 0 }}
+                                    />
+                                  )}
+                                </span>
+                                <span className={styles.artistCardReason}>
+                                  {artist.explanation}
+                                </span>
+                              </div>
+                            </button>
+                          </div>
                         ))}
-                      </div>
+                      </HorizontalCarousel>
                     </section>
                   )}
 
@@ -1577,23 +1725,24 @@ export const App: React.FC = () => {
                             </span>
                           )}
                         </div>
-                        <div className={styles.cardGrid}>
-                          {sec.tracks.slice(0, 6).map((track) => (
-                            <TrackCard
-                              key={track.videoId}
-                              track={track}
-                              isCurrent={
-                                currentTrack?.videoId === track.videoId
-                              }
-                              isPlaying={isPlaying}
-                              isCached={cachedIds.has(track.videoId)}
-                              isDownloading={downloadingIds.has(track.videoId)}
-                              onDownload={handleDownload}
-                            onDeleteDownload={handleDeleteDownload}
-                              onPlay={(t) => playTrack(t, sec.tracks)}
-                            />
+                        <HorizontalCarousel ariaLabel={sec.title}>
+                          {sec.tracks.map((track) => (
+                            <div key={track.videoId} className={styles.carouselSlide}>
+                              <TrackCard
+                                track={track}
+                                isCurrent={
+                                  currentTrack?.videoId === track.videoId
+                                }
+                                isPlaying={isPlaying}
+                                isCached={cachedIds.has(track.videoId)}
+                                isDownloading={downloadingIds.has(track.videoId)}
+                                onDownload={handleDownload}
+                                onDeleteDownload={handleDeleteDownload}
+                                onPlay={(t) => playTrack(t, sec.tracks)}
+                              />
+                            </div>
                           ))}
-                        </div>
+                        </HorizontalCarousel>
                       </section>
                     ))
                   )}
@@ -1686,7 +1835,7 @@ export const App: React.FC = () => {
                       <Shuffle size={22} />
                     </button>
 
-                    {CHART_SOURCE_BY_COLLECTION[activeCollection.meta.id] && (
+                    {activeCollection.meta.id === 'charts' && (
                       <div
                         style={{
                           display: 'flex',
@@ -1696,22 +1845,21 @@ export const App: React.FC = () => {
                           marginLeft: 8,
                         }}
                       >
-                        {[
-                          { id: 'spotify-vn', label: 'Spotify Việt Nam (Lượt nghe)' },
-                          { id: 'spotify-global', label: 'Spotify Toàn Cầu (Lượt nghe)' },
-                          { id: 'chart-vn', label: 'YouTube Music VN' },
-                        ].map((tab) => (
+                        {(
+                          [
+                            { id: 'vn', label: 'Trong nước' },
+                            { id: 'global', label: 'Toàn cầu' },
+                          ] as const
+                        ).map((tab) => (
                           <button
                             key={tab.id}
                             type="button"
                             className={`${styles.filterChip} ${
-                              activeCollection.meta.id === tab.id
+                              chartRegion === tab.id
                                 ? styles.filterChipActive
                                 : ''
                             }`}
-                            onClick={() =>
-                              navigateTo({ kind: 'collection', id: tab.id })
-                            }
+                            onClick={() => setChartRegion(tab.id)}
                           >
                             {tab.label}
                           </button>
@@ -1720,29 +1868,9 @@ export const App: React.FC = () => {
                           type="button"
                           className={styles.filterChip}
                           title="Làm mới bảng xếp hạng mới nhất"
-                          onClick={() => {
-                            const cid = activeCollection.meta.id;
-                            const src = CHART_SOURCE_BY_COLLECTION[cid];
-                            setPlaylistLoadingId(cid);
-                            apiFetch(
-                              `/api/charts?source=${encodeURIComponent(src)}&refresh=true`
-                            )
-                              .then((r) => (r.ok ? r.json() : null))
-                              .then((data) => {
-                                if (Array.isArray(data?.tracks)) {
-                                  setPlaylistCache((prev) => ({
-                                    ...prev,
-                                    [cid]: data.tracks,
-                                  }));
-                                }
-                              })
-                              .finally(() => setPlaylistLoadingId(null));
-                          }}
+                          onClick={() => loadChartsRegion(chartRegion, true)}
                         >
-                          <RefreshCw
-                            size={13}
-                            style={{ marginRight: 5, verticalAlign: '-2px' }}
-                          />
+                          <RefreshCw size={13} />
                           Làm mới
                         </button>
                       </div>
@@ -1766,19 +1894,22 @@ export const App: React.FC = () => {
                       ))}
                     </div>
                   ) : activeCollection.tracks.length === 0 ? (
-                    CHART_SOURCE_BY_COLLECTION[activeCollection.meta.id] ? (
-                      <div>
-                        <p>Chưa tải được dữ liệu bảng xếp hạng lúc này.</p>
+                    activeCollection.meta.id === 'charts' ? (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 12,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <p style={{ color: 'var(--color-text-secondary)' }}>
+                          Đang kết nối dữ liệu bảng xếp hạng...
+                        </p>
                         <button
                           type="button"
                           className={styles.filterChip}
-                          onClick={() =>
-                            setPlaylistCache((prev) => {
-                              const next = { ...prev };
-                              delete next[activeCollection.meta.id];
-                              return next;
-                            })
-                          }
+                          onClick={() => loadChartsRegion(chartRegion, true)}
                         >
                           Thử lại
                         </button>
@@ -1795,9 +1926,8 @@ export const App: React.FC = () => {
                         <span style={{ textAlign: 'center' }}>#</span>
                         <span>Tiêu đề</span>
                         <span>
-                          {activeCollection.meta.id === 'spotify-vn' ||
-                          activeCollection.meta.id === 'spotify-global'
-                            ? 'Lượt nghe Spotify'
+                          {activeCollection.meta.id === 'charts'
+                            ? 'Lượt nghe'
                             : 'Album'}
                         </span>
                         <span />

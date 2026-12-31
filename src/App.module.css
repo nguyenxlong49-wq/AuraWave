@@ -37,18 +37,27 @@
 .filterBar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .filterChip {
-  height: 32px;
-  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 15px;
   border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.1);
   color: var(--color-text-primary);
+  font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 500;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
 .filterChip:hover {
@@ -211,17 +220,23 @@
 }
 
 .tasteChip {
-  padding: 3px 10px;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 11px;
   border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.09);
   color: var(--color-text-primary);
   font-size: 12px;
   font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .tasteActions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -236,6 +251,9 @@
   color: var(--color-text-on-accent);
   font-size: 13px;
   font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: transform 0.12s ease, background-color 0.14s ease;
 }
 
@@ -255,6 +273,9 @@
   color: var(--color-text-primary);
   font-size: 12px;
   font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background-color 0.14s ease;
 }
 
@@ -701,4 +722,94 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+/* ---------- Horizontal Slide Carousel (Replaces vertical stacking shelves) ---------- */
+.carouselOuter {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.carouselControlsRow {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.carouselArrowBtn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-glass-whisper);
+  border: var(--border-glass);
+  color: var(--color-text-primary);
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease, transform 0.12s ease;
+}
+
+.carouselArrowBtn:hover:not(:disabled) {
+  background: var(--color-glass-elevated);
+  border-color: var(--color-border-strong);
+  transform: scale(1.05);
+}
+
+.carouselArrowBtn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.carouselTrack {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-behavior: smooth;
+  scroll-snap-type: x proximity;
+  padding: 2px 2px 8px 2px;
+}
+
+.carouselTrack::-webkit-scrollbar {
+  height: 5px;
+}
+
+.carouselTrack::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.carouselTrack::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+
+.carouselTrack:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.carouselSlide {
+  flex: 0 0 176px;
+  width: 176px;
+  min-width: 176px;
+  scroll-snap-align: start;
+}
+
+.carouselSlideWide {
+  flex: 0 0 238px;
+  width: 238px;
+  min-width: 238px;
+  scroll-snap-align: start;
+}
+
+.carouselSlideArtist {
+  flex: 0 0 228px;
+  width: 228px;
+  min-width: 228px;
+  scroll-snap-align: start;
 }

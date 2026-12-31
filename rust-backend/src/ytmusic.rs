@@ -315,7 +315,7 @@ pub async fn regional_chart(state: &SharedState) -> Vec<TrackMeta> {
         "context": web_remix_context()
     })).await else { return Vec::new() };
     let mut tracks = Vec::new();
-    collect_responsive_items(&playlist, &mut tracks, 60);
+    collect_responsive_items(&playlist, &mut tracks, 105);
     // Strictly remove AI tracks, medleys/liên khúc, and remixes from regional charts
     let clean = crate::track_filter::filter_chart_tracks(tracks);
     remember_tracks(state, &clean).await;
@@ -387,7 +387,7 @@ pub async fn search_songs_raw(state: &SharedState, query: &str) -> Vec<TrackMeta
         .await
     {
         if let Ok(val) = resp.json::<Value>().await {
-            collect_responsive_items(&val, &mut tracks, 22);
+            collect_responsive_items(&val, &mut tracks, 30);
         }
     }
 
@@ -407,7 +407,7 @@ pub async fn search_songs_raw(state: &SharedState, query: &str) -> Vec<TrackMeta
             .await
         {
             if let Ok(val) = resp.json::<Value>().await {
-                collect_responsive_items(&val, &mut tracks, 18);
+                collect_responsive_items(&val, &mut tracks, 25);
             }
         }
     }
@@ -550,7 +550,7 @@ pub async fn fetch_radio_mix(
         .await
     {
         if let Ok(val) = resp.json::<Value>().await {
-            collect_playlist_panel_tracks(&val, seed_video_id, reason_tag, &mut out, 12);
+            collect_playlist_panel_tracks(&val, seed_video_id, reason_tag, &mut out, 35);
         }
     }
 

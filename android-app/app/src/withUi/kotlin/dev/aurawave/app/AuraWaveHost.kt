@@ -72,9 +72,9 @@ fun AuraWaveHost(
         }
     }
 
-    val tastePool = (library.favorites + library.recent + chart.take(4))
+    val tastePool = (smartPlaylists.flatMap { it.tracks } + library.favorites + library.recent + chart.take(25))
         .distinctBy { it.videoId }
-        .take(6)
+        .take(100)
         .map { it.toUi() }
 
     AuraWaveScreen(
