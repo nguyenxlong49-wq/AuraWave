@@ -20,13 +20,14 @@ import {
 } from 'lucide-react';
 import { RepeatMode, RightPanelMode, Track } from '../../types/music';
 import { formatTime } from '../../lib/api';
+import { getPlaybackTime } from '../../lib/playbackClock';
+import { usePlaybackProgress } from '../../hooks/usePlaybackClock';
 import styles from './PlayerBar.module.css';
 
 interface PlayerBarProps {
   currentTrack: Track | null;
   isPlaying: boolean;
   isBuffering: boolean;
-  currentTime: number;
   duration: number;
   volume: number;
   isMuted: boolean;
@@ -48,11 +49,10 @@ interface PlayerBarProps {
   onToggleImmersiveLyrics: () => void;
 }
 
-export const PlayerBar: React.FC<PlayerBarProps> = ({
+const PlayerBarComponent: React.FC<PlayerBarProps> = ({
   currentTrack,
   isPlaying,
   isBuffering,
-  currentTime,
   duration,
   volume,
   isMuted,
@@ -75,11 +75,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
 }) => {
   const effectiveDuration =
     duration > 0 ? duration : currentTrack?.durationSec || 0;
-  const pct =
-    effectiveDuration > 0
-      ? Math.min(100, (currentTime / effectiveDuration) * 100)
-      : 0;
   const volPct = (isMuted ? 0 : volume) * 100;
+  const { currentLabelRef, rangeRef } = usePlaybackProgress(effectiveDuration);
 
   return (
     <footer className={styles.playerBar}>
@@ -200,16 +197,19 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
         </div>
 
         <div className={styles.timeline}>
-          <span className={styles.timeText}>{formatTime(currentTime)}</span>
+          <span ref={currentLabelRef} className={styles.timeText}>
+            {formatTime(getPlaybackTime())}
+          </span>
           <input
+            ref={rangeRef}
             type="range"
             min={0}
             max={effectiveDuration || 100}
             step={0.5}
-            value={Math.min(currentTime, effectiveDuration || 100)}
+            defaultValue={0}
+            aria-label="Tiến độ phát"
             onChange={(e) => onSeek(Number(e.target.value))}
             className="aw-range"
-            style={{ ['--pct' as any]: `${pct}%` }}
           />
           <span className={styles.timeText}>{formatTime(effectiveDuration)}</span>
         </div>
@@ -280,3 +280,5 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
     </footer>
   );
 };
+
+export const PlayerBar = React.memo(PlayerBarComponent);

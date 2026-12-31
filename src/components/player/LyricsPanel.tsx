@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { X, Maximize2, Check, PlusCircle, Loader2 } from 'lucide-react';
 import { LyricsResponse, RightPanelMode, Track } from '../../types/music';
+import { useActiveLyricIndex } from '../../hooks/usePlaybackClock';
 import styles from './LyricsPanel.module.css';
 
 interface LyricsPanelProps {
   mode: Exclude<RightPanelMode, null>;
   onModeChange: (mode: RightPanelMode) => void;
   currentTrack: Track | null;
-  currentTime: number;
   dynRgb: string;
   isLiked: boolean;
   onToggleLike: () => void;
@@ -19,11 +19,10 @@ interface LyricsPanelProps {
   onSeekTo: (sec: number) => void;
 }
 
-export const LyricsPanel: React.FC<LyricsPanelProps> = ({
+const LyricsPanelComponent: React.FC<LyricsPanelProps> = ({
   mode,
   onModeChange,
   currentTrack,
-  currentTime,
   dynRgb,
   isLiked,
   onToggleLike,
@@ -38,15 +37,7 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({
   const activeLineRef = useRef<HTMLDivElement | null>(null);
   const manualScrollUntilRef = useRef(0);
 
-  const activeIdx = useMemo(() => {
-    if (!lyrics?.synced || !lyrics.lines.length) return -1;
-    let idx = 0;
-    for (let i = 0; i < lyrics.lines.length; i++) {
-      if (currentTime + 0.34 >= lyrics.lines[i].timeSec) idx = i;
-      else break;
-    }
-    return idx;
-  }, [lyrics, currentTime]);
+  const activeIdx = useActiveLyricIndex(lyrics);
 
   useEffect(() => {
     manualScrollUntilRef.current = 0;
@@ -368,3 +359,5 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({
     </aside>
   );
 };
+
+export const LyricsPanel = React.memo(LyricsPanelComponent);

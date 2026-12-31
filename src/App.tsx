@@ -52,6 +52,10 @@ import {
   stepQueueNext,
   stepQueuePrev,
 } from './lib/queue';
+import {
+  resetPlaybackTime,
+  setPlaybackTime,
+} from './lib/playbackClock';
 import { useDominantColor } from './hooks/useDominantColor';
 import { TitleBar } from './components/player/TitleBar';
 import { Sidebar } from './components/player/Sidebar';
@@ -332,12 +336,21 @@ export const App: React.FC = () => {
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(0.85);
   const [isMuted, setIsMuted] = useState(false);
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
+
+  // Latest-value refs keep playTrack stable for memoized lists/cards without stale closures
+  const currentTrackRef = useRef<Track | null>(null);
+  const shuffleRef = useRef(false);
+  useEffect(() => {
+    currentTrackRef.current = currentTrack;
+  }, [currentTrack]);
+  useEffect(() => {
+    shuffleRef.current = shuffle;
+  }, [shuffle]);
 
   const [rightPanelMode, setRightPanelMode] =
     useState<RightPanelMode>('nowplaying');
@@ -613,16 +626,20 @@ export const App: React.FC = () => {
     };
   }, [currentTrack?.videoId, currentTrack?.title]);
 
-  // High-precision 60ms lyric clock while audio is actively playing (eliminates 300ms timeupdate lag)
+  // rAF playback clock: publishes ~60Hz audio position to the external clock store.
+  // Only the leaf progress DOM + active lyric line react, never the whole App tree.
   useEffect(() => {
     if (!isPlaying) return;
-    const id = window.setInterval(() => {
+    let rafId = 0;
+    const tick = () => {
       const audio = audioRef.current;
       if (audio && !audio.paused && Number.isFinite(audio.currentTime)) {
-        setCurrentTime(audio.currentTime);
+        setPlaybackTime(audio.currentTime);
       }
-    }, 60);
-    return () => window.clearInterval(id);
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
   }, [isPlaying]);
 
   const loadChartsRegion = useCallback(
@@ -722,6 +739,25 @@ export const App: React.FC = () => {
     [navigateTo]
   );
 
+  const handleNavBack = useCallback(() => {
+    setNav((prev) => navBack(prev));
+  }, []);
+
+  const handleNavForward = useCallback(() => {
+    setNav((prev) => navForward(prev));
+  }, []);
+
+  const handleGoHome = useCallback(() => {
+    navigateTo({ kind: 'home' });
+  }, [navigateTo]);
+
+  const handleSearchSubmit = useCallback(
+    (q: string) => {
+      handleSearch(q, true);
+    },
+    [handleSearch]
+  );
+
   // Live Spotify-style search update when on Search view
   useEffect(() => {
     if (activeView.kind !== 'search') return;
@@ -751,14 +787,14 @@ export const App: React.FC = () => {
 
       if (contextList && contextList.length > 0) {
         setQueue(contextList);
-        if (shuffle) {
+        if (shuffleRef.current) {
           setShuffledIds(buildShuffledIds(contextList, track.videoId));
         }
         setRightPanelMode('queue');
       }
       setPlayingCollectionId(collectionId);
 
-      if (currentTrack?.videoId === track.videoId && audio.src) {
+      if (currentTrackRef.current?.videoId === track.videoId && audio.src) {
         if (audio.paused) audio.play().catch(() => {});
         else audio.pause();
         return;
@@ -766,6 +802,7 @@ export const App: React.FC = () => {
 
       const seq = ++playSeqRef.current;
       setErrorMsg(null);
+      currentTrackRef.current = track;
       setCurrentTrack(track);
       recordRecent(track);
       sendTasteEvent({ eventType: 'play', track });
@@ -775,7 +812,7 @@ export const App: React.FC = () => {
         playbackPosition: 0,
         songDuration: track.durationSec || 0,
       });
-      setCurrentTime(0);
+      resetPlaybackTime();
       setDuration(track.durationSec || 0);
       setIsBuffering(true);
 
@@ -815,7 +852,7 @@ export const App: React.FC = () => {
           }, 900);
         });
     },
-    [currentTrack, shuffle, recordRecent]
+    [recordRecent]
   );
 
   const startMusicRadio = useCallback(
@@ -843,6 +880,7 @@ export const App: React.FC = () => {
   const toggleShuffleMode = useCallback(() => {
     setShuffle((prev) => {
       const next = !prev;
+      shuffleRef.current = next;
       if (next) {
         setShuffledIds(buildShuffledIds(queue, currentTrack?.videoId));
       } else {
@@ -886,6 +924,7 @@ export const App: React.FC = () => {
     const audio = audioRef.current;
     if (audio && audio.currentTime > 3) {
       audio.currentTime = 0;
+      resetPlaybackTime();
       return;
     }
     if (!queue.length || !currentTrack) return;
@@ -899,7 +938,39 @@ export const App: React.FC = () => {
     const audio = audioRef.current;
     if (!audio) return;
     audio.currentTime = sec;
-    setCurrentTime(sec);
+    setPlaybackTime(sec);
+  }, []);
+
+  const handleVolumeChange = useCallback((v: number) => {
+    setIsMuted(false);
+    setVolume(v);
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    setIsMuted((m) => !m);
+  }, []);
+
+  const handleCycleRepeat = useCallback(() => {
+    setRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'));
+  }, []);
+
+  const handleToggleRightMode = useCallback(
+    (mode: Exclude<RightPanelMode, null>) => {
+      setRightPanelMode((cur) => (cur === mode ? null : mode));
+    },
+    []
+  );
+
+  const handleToggleImmersiveLyrics = useCallback(() => {
+    setImmersiveLyrics((v) => !v);
+  }, []);
+
+  const handleOpenImmersiveLyrics = useCallback(() => {
+    setImmersiveLyrics(true);
+  }, []);
+
+  const handleCloseImmersiveLyrics = useCallback(() => {
+    setImmersiveLyrics(false);
   }, []);
 
   const handleToggleLike = useCallback(
@@ -922,6 +993,21 @@ export const App: React.FC = () => {
       });
     },
     [showToast, refreshRecommendations]
+  );
+
+  const handleToggleLikeCurrent = useCallback(() => {
+    const track = currentTrackRef.current;
+    if (track) handleToggleLike(track);
+  }, [handleToggleLike]);
+
+  const handleOpenCollection = useCallback(
+    (id: string) => navigateTo({ kind: 'collection', id }),
+    [navigateTo]
+  );
+
+  const handlePlayFromQueue = useCallback(
+    (track: Track) => playTrack(track, queue),
+    [playTrack, queue]
   );
 
   // Global Spacebar play/pause when not focused in an interactive control (input/button/link/slider)
@@ -1154,20 +1240,20 @@ export const App: React.FC = () => {
         isHome={activeView.kind === 'home'}
         canGoBack={nav.index > 0}
         canGoForward={nav.index < nav.stack.length - 1}
-        onBack={() => setNav(navBack)}
-        onForward={() => setNav(navForward)}
-        onGoHome={() => navigateTo({ kind: 'home' })}
+        onBack={handleNavBack}
+        onForward={handleNavForward}
+        onGoHome={handleGoHome}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        onSearchSubmit={(q) => handleSearch(q, true)}
+        onSearchSubmit={handleSearchSubmit}
         searchLoading={searchLoading}
-        onPlayTrack={(t, ctx) => playTrack(t, ctx)}
+        onPlayTrack={playTrack}
         currentTrack={currentTrack}
         isPlaying={isPlaying}
         localTracksPool={localTracksPool}
         apiBase={API_BASE}
         immersiveLyrics={immersiveLyrics}
-        onToggleImmersiveLyrics={() => setImmersiveLyrics((v) => !v)}
+        onToggleImmersiveLyrics={handleToggleImmersiveLyrics}
       />
 
       <div
@@ -1181,7 +1267,7 @@ export const App: React.FC = () => {
           activeView={activeView}
           playingCollectionId={playingCollectionId}
           isPlaying={isPlaying}
-          onOpenCollection={(id) => navigateTo({ kind: 'collection', id })}
+          onOpenCollection={handleOpenCollection}
         />
 
         <main className={styles.mainPanel}>
@@ -1542,14 +1628,14 @@ export const App: React.FC = () => {
                             <TrackCard
                               track={track}
                               isCurrent={currentTrack?.videoId === track.videoId}
-                              isPlaying={isPlaying}
+                              isPlaying={isPlaying && currentTrack?.videoId === track.videoId}
                               isCached={cachedIds.has(track.videoId)}
                               isDownloading={downloadingIds.has(track.videoId)}
                               onDownload={handleDownload}
                               onDeleteDownload={handleDeleteDownload}
-                              onPlay={(t) =>
-                                playTrack(t, forYouDisplayTracks, 'for-you')
-                              }
+                              onPlay={playTrack}
+                              playContext={forYouDisplayTracks}
+                              collectionId="for-you"
                             />
                           </div>
                         ))}
@@ -1576,14 +1662,14 @@ export const App: React.FC = () => {
                             <TrackCard
                               track={track}
                               isCurrent={currentTrack?.videoId === track.videoId}
-                              isPlaying={isPlaying}
+                              isPlaying={isPlaying && currentTrack?.videoId === track.videoId}
                               isCached={cachedIds.has(track.videoId)}
                               isDownloading={downloadingIds.has(track.videoId)}
                               onDownload={handleDownload}
                               onDeleteDownload={handleDeleteDownload}
-                              onPlay={(t) =>
-                                playTrack(t, areBecauseShelf.tracks, 'because-you-listened')
-                              }
+                              onPlay={playTrack}
+                              playContext={areBecauseShelf.tracks}
+                              collectionId="because-you-listened"
                             />
                           </div>
                         ))}
@@ -1631,14 +1717,14 @@ export const App: React.FC = () => {
                               <TrackCard
                                 track={track}
                                 isCurrent={currentTrack?.videoId === track.videoId}
-                                isPlaying={isPlaying}
+                                isPlaying={isPlaying && currentTrack?.videoId === track.videoId}
                                 isCached={cachedIds.has(track.videoId)}
                                 isDownloading={downloadingIds.has(track.videoId)}
                                 onDownload={handleDownload}
                                 onDeleteDownload={handleDeleteDownload}
-                                onPlay={(t) =>
-                                  playTrack(t, areSimilarShelf.tracks, 'similar-songs')
-                                }
+                                onPlay={playTrack}
+                                playContext={areSimilarShelf.tracks}
+                                collectionId="similar-songs"
                               />
                             </div>
                           ))}
@@ -1733,12 +1819,16 @@ export const App: React.FC = () => {
                                 isCurrent={
                                   currentTrack?.videoId === track.videoId
                                 }
-                                isPlaying={isPlaying}
+                                isPlaying={
+                                  isPlaying &&
+                                  currentTrack?.videoId === track.videoId
+                                }
                                 isCached={cachedIds.has(track.videoId)}
                                 isDownloading={downloadingIds.has(track.videoId)}
                                 onDownload={handleDownload}
                                 onDeleteDownload={handleDeleteDownload}
-                                onPlay={(t) => playTrack(t, sec.tracks)}
+                                onPlay={playTrack}
+                                playContext={sec.tracks}
                               />
                             </div>
                           ))}
@@ -1950,19 +2040,18 @@ export const App: React.FC = () => {
                             isCurrent={
                               currentTrack?.videoId === track.videoId
                             }
-                            isPlaying={isPlaying}
+                            isPlaying={
+                              isPlaying &&
+                              currentTrack?.videoId === track.videoId
+                            }
                             isLiked={favoriteIds.has(track.videoId)}
                             isCached={cachedIds.has(track.videoId)}
                             isDownloading={downloadingIds.has(track.videoId)}
                             onDownload={handleDownload}
                             onDeleteDownload={handleDeleteDownload}
-                            onPlay={(t) =>
-                              playTrack(
-                                t,
-                                activeCollection.tracks,
-                                activeCollection.meta.id
-                              )
-                            }
+                            onPlay={playTrack}
+                            playContext={activeCollection.tracks}
+                            collectionId={activeCollection.meta.id}
                             onToggleLike={handleToggleLike}
                           />
                         ))}
@@ -2048,13 +2137,14 @@ export const App: React.FC = () => {
                               index={idx}
                               track={t}
                               isCurrent={currentTrack?.videoId === t.videoId}
-                              isPlaying={isPlaying}
+                              isPlaying={isPlaying && currentTrack?.videoId === t.videoId}
                               isLiked={favoriteIds.has(t.videoId)}
                               isCached={cachedIds.has(t.videoId)}
                               isDownloading={downloadingIds.has(t.videoId)}
                               onDownload={handleDownload}
-                            onDeleteDownload={handleDeleteDownload}
-                              onPlay={(tr) => playTrack(tr, searchResults)}
+                              onDeleteDownload={handleDeleteDownload}
+                              onPlay={playTrack}
+                              playContext={searchResults}
                               onToggleLike={handleToggleLike}
                             />
                           ))}
@@ -2074,13 +2164,14 @@ export const App: React.FC = () => {
                               index={idx + 4}
                               track={t}
                               isCurrent={currentTrack?.videoId === t.videoId}
-                              isPlaying={isPlaying}
+                              isPlaying={isPlaying && currentTrack?.videoId === t.videoId}
                               isLiked={favoriteIds.has(t.videoId)}
                               isCached={cachedIds.has(t.videoId)}
                               isDownloading={downloadingIds.has(t.videoId)}
                               onDownload={handleDownload}
-                            onDeleteDownload={handleDeleteDownload}
-                              onPlay={(tr) => playTrack(tr, searchResults)}
+                              onDeleteDownload={handleDeleteDownload}
+                              onPlay={playTrack}
+                              playContext={searchResults}
                               onToggleLike={handleToggleLike}
                             />
                           ))}
@@ -2105,19 +2196,16 @@ export const App: React.FC = () => {
             mode={rightPanelMode}
             onModeChange={setRightPanelMode}
             currentTrack={currentTrack}
-            currentTime={currentTime}
             dynRgb={dynRgb}
             isLiked={
               currentTrack ? favoriteIds.has(currentTrack.videoId) : false
             }
-            onToggleLike={() =>
-              currentTrack && handleToggleLike(currentTrack)
-            }
+            onToggleLike={handleToggleLikeCurrent}
             lyrics={lyrics}
             lyricsLoading={lyricsLoading}
             queue={queue}
-            onPlayTrack={(t) => playTrack(t, queue)}
-            onOpenImmersiveLyrics={() => setImmersiveLyrics(true)}
+            onPlayTrack={handlePlayFromQueue}
+            onOpenImmersiveLyrics={handleOpenImmersiveLyrics}
             onSeekTo={handleSeek}
           />
         )}
@@ -2127,7 +2215,6 @@ export const App: React.FC = () => {
         currentTrack={currentTrack}
         isPlaying={isPlaying}
         isBuffering={isBuffering}
-        currentTime={currentTime}
         duration={duration}
         volume={volume}
         isMuted={isMuted}
@@ -2140,36 +2227,26 @@ export const App: React.FC = () => {
         onPrev={handlePrev}
         onNext={handleNext}
         onSeek={handleSeek}
-        onVolumeChange={(v) => {
-          setIsMuted(false);
-          setVolume(v);
-        }}
-        onToggleMute={() => setIsMuted((m) => !m)}
+        onVolumeChange={handleVolumeChange}
+        onToggleMute={handleToggleMute}
         onToggleShuffle={toggleShuffleMode}
-        onCycleRepeat={() =>
-          setRepeatMode((m) =>
-            m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'
-          )
-        }
-        onToggleLike={() => currentTrack && handleToggleLike(currentTrack)}
-        onToggleRightMode={(m) =>
-          setRightPanelMode((cur) => (cur === m ? null : m))
-        }
-        onToggleImmersiveLyrics={() => setImmersiveLyrics((v) => !v)}
+        onCycleRepeat={handleCycleRepeat}
+        onToggleLike={handleToggleLikeCurrent}
+        onToggleRightMode={handleToggleRightMode}
+        onToggleImmersiveLyrics={handleToggleImmersiveLyrics}
       />
 
       {immersiveLyrics && (
         <ImmersiveLyrics
           track={currentTrack}
           isPlaying={isPlaying}
-          currentTime={currentTime}
           duration={duration}
           lyrics={lyrics}
           onTogglePlay={handleTogglePlay}
           onPrev={handlePrev}
           onNext={handleNext}
           onSeek={handleSeek}
-          onClose={() => setImmersiveLyrics(false)}
+          onClose={handleCloseImmersiveLyrics}
         />
       )}
 
@@ -2178,11 +2255,15 @@ export const App: React.FC = () => {
       <audio
         ref={audioRef}
         preload="auto"
-        onPlay={() => {
+        onPlay={(e) => {
+          setPlaybackTime(e.currentTarget.currentTime);
           setIsPlaying(true);
           setIsBuffering(false);
         }}
-        onPause={() => setIsPlaying(false)}
+        onPause={(e) => {
+          setPlaybackTime(e.currentTarget.currentTime);
+          setIsPlaying(false);
+        }}
         onWaiting={() => setIsBuffering(true)}
         onPlaying={() => setIsBuffering(false)}
         onError={async () => {
@@ -2198,7 +2279,7 @@ export const App: React.FC = () => {
         }}
         onTimeUpdate={(e) => {
           const ct = e.currentTarget.currentTime;
-          setCurrentTime(ct);
+          setPlaybackTime(ct);
           const dur = duration || currentTrack?.durationSec || 0;
           if (
             currentTrack &&
@@ -2236,6 +2317,7 @@ export const App: React.FC = () => {
           }
           if (repeatMode === 'one' && audioRef.current) {
             audioRef.current.currentTime = 0;
+            resetPlaybackTime();
             audioRef.current.play().catch(() => {});
             return;
           }

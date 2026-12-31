@@ -15,7 +15,7 @@ interface SidebarProps {
 
 type FilterTab = 'all' | 'pinned' | 'playlists';
 
-export const Sidebar: React.FC<SidebarProps> = ({
+const SidebarComponent: React.FC<SidebarProps> = ({
   collections,
   counts,
   activeView,
@@ -119,3 +119,5 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </aside>
   );
 };
+
+export const Sidebar = React.memo(SidebarComponent);

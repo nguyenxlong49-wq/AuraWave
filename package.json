@@ -9,7 +9,7 @@
     "dev:web": "concurrently -k \"npm run dev:server\" \"npm run dev:ui\"",
     "dev": "concurrently -k \"npm run dev:server\" \"npm run dev:ui\" \"wait-on http://127.0.0.1:5173 http://127.0.0.1:47831/api/health && electron electron/main.cjs --dev\"",
     "lint": "tsc --noEmit",
-    "test:ui": "tsx --test tests/queue.test.ts tests/are.test.ts",
+    "test:ui": "tsx --test tests/queue.test.ts tests/are.test.ts tests/playbackClock.test.ts",
     "build:server": "powershell -NoProfile -Command \"$env:PATH = \\\"$env:USERPROFILE\\.cargo\\bin;C:\\msys64\\ucrt64\\bin;$env:PATH\\\"; cargo build --manifest-path rust-backend/Cargo.toml --release --target x86_64-pc-windows-gnu; Copy-Item -Force rust-backend/target/x86_64-pc-windows-gnu/release/aurawave-server.exe electron/aurawave-server.exe\"",
     "build:asar": "node scripts/build-protected-asar.mjs",
     "build": "npm run lint && npm run test:ui && vite build && npm run build:server && npm run build:asar",

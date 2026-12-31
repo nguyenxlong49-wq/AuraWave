@@ -12,10 +12,12 @@ interface TrackCardProps {
   isDownloading: boolean;
   onDownload: (track: Track) => void;
   onDeleteDownload?: (track: Track) => void;
-  onPlay: (track: Track) => void;
+  onPlay: (track: Track, context?: Track[], collectionId?: string | null) => void;
+  playContext?: Track[];
+  collectionId?: string | null;
 }
 
-export const TrackCard: React.FC<TrackCardProps> = ({
+const TrackCardComponent: React.FC<TrackCardProps> = ({
   track,
   isCurrent,
   isPlaying,
@@ -24,6 +26,8 @@ export const TrackCard: React.FC<TrackCardProps> = ({
   onDownload,
   onDeleteDownload,
   onPlay,
+  playContext,
+  collectionId,
 }) => {
   return (
     <div
@@ -31,11 +35,11 @@ export const TrackCard: React.FC<TrackCardProps> = ({
       tabIndex={0}
       className={styles.card}
       onMouseEnter={() => prewarmTracks(track)}
-      onClick={() => onPlay(track)}
+      onClick={() => onPlay(track, playContext, collectionId)}
       onKeyDown={(e) => {
         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
-          onPlay(track);
+          onPlay(track, playContext, collectionId);
         }
       }}
     >
@@ -45,6 +49,8 @@ export const TrackCard: React.FC<TrackCardProps> = ({
           alt={track.title}
           className={styles.cover}
           loading="lazy"
+          decoding="async"
+          draggable={false}
         />
         <button
           type="button"
@@ -106,3 +112,5 @@ export const TrackCard: React.FC<TrackCardProps> = ({
     </div>
   );
 };
+
+export const TrackCard = React.memo(TrackCardComponent);

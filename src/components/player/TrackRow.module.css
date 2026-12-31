@@ -8,6 +8,9 @@
   border-radius: var(--radius-xs);
   transition: background-color 0.1s ease;
   cursor: pointer;
+  /* Virtualize rendering of 100-row charts/search lists without changing DOM structure */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
 }
 
 .row:hover {

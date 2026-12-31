@@ -14,8 +14,10 @@ interface TrackRowProps {
   isDownloading: boolean;
   onDownload: (track: Track) => void;
   onDeleteDownload?: (track: Track) => void;
-  onPlay: (track: Track) => void;
+  onPlay: (track: Track, context?: Track[], collectionId?: string | null) => void;
   onToggleLike: (track: Track) => void;
+  playContext?: Track[];
+  collectionId?: string | null;
 }
 
 function formatDailyStreams(n: number): string {
@@ -56,7 +58,7 @@ function renderRankDelta(delta?: string): React.ReactNode {
   return <span className={`${styles.rankDelta} ${styles.rankSame}`}>–</span>;
 }
 
-export const TrackRow: React.FC<TrackRowProps> = ({
+const TrackRowComponent: React.FC<TrackRowProps> = ({
   index,
   track,
   isCurrent,
@@ -68,6 +70,8 @@ export const TrackRow: React.FC<TrackRowProps> = ({
   onDeleteDownload,
   onPlay,
   onToggleLike,
+  playContext,
+  collectionId,
 }) => {
   return (
     <div
@@ -75,11 +79,11 @@ export const TrackRow: React.FC<TrackRowProps> = ({
       tabIndex={0}
       className={`${styles.row} ${isCurrent ? styles.activeRow : ''}`}
       onMouseEnter={() => prewarmTracks(track)}
-      onClick={() => onPlay(track)}
+      onClick={() => onPlay(track, playContext, collectionId)}
       onKeyDown={(e) => {
         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
-          onPlay(track);
+          onPlay(track, playContext, collectionId);
         }
       }}
     >
@@ -119,6 +123,8 @@ export const TrackRow: React.FC<TrackRowProps> = ({
           alt={track.title}
           className={styles.thumb}
           loading="lazy"
+          decoding="async"
+          draggable={false}
         />
         <div className={styles.meta}>
           <span className={styles.title} title={track.title}>
@@ -238,3 +244,5 @@ export const TrackRow: React.FC<TrackRowProps> = ({
     </div>
   );
 };
+
+export const TrackRow = React.memo(TrackRowComponent);

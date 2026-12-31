@@ -34,7 +34,7 @@ interface TitleBarProps {
   onToggleImmersiveLyrics: () => void;
 }
 
-export const TitleBar: React.FC<TitleBarProps> = ({
+const TitleBarComponent: React.FC<TitleBarProps> = ({
   isHome,
   canGoBack,
   canGoForward,
@@ -165,3 +165,5 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     </header>
   );
 };
+
+export const TitleBar = React.memo(TitleBarComponent);

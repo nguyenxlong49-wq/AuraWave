@@ -17,18 +17,14 @@
   to { opacity: 1; transform: scale(1); }
 }
 
-@keyframes floatMesh {
-  0%, 100% { transform: scale(1.25) translate(0, 0); }
-  50% { transform: scale(1.35) translate(-3%, 2%); }
-}
-
 .bgMesh {
   position: absolute;
-  inset: -12%;
+  inset: -10%;
   background-size: cover;
   background-position: center;
-  filter: blur(78px) saturate(190%) brightness(0.42);
-  animation: floatMesh 18s ease-in-out infinite;
+  /* Static rasterized blur: no continuous full-screen animation/re-blur while singing. */
+  filter: blur(44px) saturate(170%) brightness(0.42);
+  transform: scale(1.06);
   pointer-events: none;
 }
 
@@ -66,17 +62,15 @@
   -webkit-backdrop-filter: blur(26px) saturate(160%);
   color: rgba(255, 255, 255, 0.62);
   opacity: 0.34;
-  filter: blur(0.45px);
   font-size: 13px;
   font-weight: 600;
-  transition: opacity 0.22s ease, filter 0.22s ease, background-color 0.18s ease,
+  transition: opacity 0.22s ease, background-color 0.18s ease,
     border-color 0.18s ease, color 0.18s ease, transform 0.14s ease;
 }
 
 .closeBtn:hover,
 .closeBtn:focus-visible {
   opacity: 0.94;
-  filter: none;
   color: var(--color-text-primary);
   background: rgba(255, 255, 255, 0.18);
   border-color: rgba(255, 255, 255, 0.24);
@@ -85,7 +79,6 @@
 
 .syncBtn {
   opacity: 0.78;
-  filter: none;
   background: rgba(110, 231, 183, 0.2);
   border: 1px solid rgba(110, 231, 183, 0.5);
   color: var(--color-text-primary);
@@ -250,22 +243,18 @@
   line-height: 1.32;
   letter-spacing: -0.02em;
   color: rgba(255, 255, 255, 0.34);
-  filter: blur(0.5px);
   transform-origin: left center;
-  transition: color 0.26s ease, transform 0.26s ease, filter 0.26s ease,
-    text-shadow 0.26s ease;
+  transition: color 0.26s ease, transform 0.26s ease;
   cursor: pointer;
   padding: 4px 0;
 }
 
 .line:hover {
   color: rgba(255, 255, 255, 0.78);
-  filter: none;
 }
 
 .lineActive {
   color: var(--color-text-primary);
-  filter: none;
   transform: scale(1.03);
   text-shadow: 0 4px 28px rgba(255, 255, 255, 0.32);
 }

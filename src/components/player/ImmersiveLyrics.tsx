@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Minimize2,
   Play,
@@ -9,12 +9,16 @@ import {
 } from 'lucide-react';
 import { LyricsResponse, Track } from '../../types/music';
 import { formatTime } from '../../lib/api';
+import { getPlaybackTime } from '../../lib/playbackClock';
+import {
+  useActiveLyricIndex,
+  usePlaybackProgress,
+} from '../../hooks/usePlaybackClock';
 import styles from './ImmersiveLyrics.module.css';
 
 interface ImmersiveLyricsProps {
   track: Track | null;
   isPlaying: boolean;
-  currentTime: number;
   duration: number;
   lyrics: LyricsResponse | null;
   onTogglePlay: () => void;
@@ -24,10 +28,9 @@ interface ImmersiveLyricsProps {
   onClose: () => void;
 }
 
-export const ImmersiveLyrics: React.FC<ImmersiveLyricsProps> = ({
+const ImmersiveLyricsComponent: React.FC<ImmersiveLyricsProps> = ({
   track,
   isPlaying,
-  currentTime,
   duration,
   lyrics,
   onTogglePlay,
@@ -42,15 +45,9 @@ export const ImmersiveLyrics: React.FC<ImmersiveLyricsProps> = ({
   const manualTimerRef = useRef<number | null>(null);
   const [isManualScroll, setIsManualScroll] = useState(false);
 
-  const activeIndex = useMemo(() => {
-    if (!lyrics?.synced || !lyrics.lines.length) return -1;
-    let idx = 0;
-    for (let i = 0; i < lyrics.lines.length; i++) {
-      if (currentTime + 0.34 >= lyrics.lines[i].timeSec) idx = i;
-      else break;
-    }
-    return idx;
-  }, [lyrics, currentTime]);
+  const activeIndex = useActiveLyricIndex(lyrics);
+  const effectiveDur = duration > 0 ? duration : track?.durationSec || 0;
+  const { currentLabelRef, rangeRef } = usePlaybackProgress(effectiveDur);
 
   const centerActiveLine = useCallback((smooth = true) => {
     const container = scrollContainerRef.current;
@@ -102,10 +99,6 @@ export const ImmersiveLyrics: React.FC<ImmersiveLyricsProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const effectiveDur = duration > 0 ? duration : track?.durationSec || 0;
-  const pct =
-    effectiveDur > 0 ? Math.min(100, (currentTime / effectiveDur) * 100) : 0;
-
   return (
     <div className={styles.overlay}>
       {track && (
@@ -150,17 +143,18 @@ export const ImmersiveLyrics: React.FC<ImmersiveLyricsProps> = ({
 
             <div className={styles.progressWrap}>
               <input
+                ref={rangeRef}
                 type="range"
                 min={0}
                 max={effectiveDur || 100}
                 step={0.5}
-                value={Math.min(currentTime, effectiveDur || 100)}
+                defaultValue={0}
+                aria-label="Tiến độ phát"
                 onChange={(e) => onSeek(Number(e.target.value))}
                 className="aw-range"
-                style={{ ['--pct' as any]: `${pct}%` }}
               />
               <div className={styles.timeRow}>
-                <span>{formatTime(currentTime)}</span>
+                <span ref={currentLabelRef}>{formatTime(getPlaybackTime())}</span>
                 <span>{formatTime(effectiveDur)}</span>
               </div>
             </div>
@@ -238,3 +232,5 @@ export const ImmersiveLyrics: React.FC<ImmersiveLyricsProps> = ({
     </div>
   );
 };
+
+export const ImmersiveLyrics = React.memo(ImmersiveLyricsComponent);
