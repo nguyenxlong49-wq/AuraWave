@@ -34,6 +34,8 @@ class DeviceController(context: Context) : AuraWaveController {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutablePlayback = MutableStateFlow(PlaybackState())
+    private val mutablePositionSec = MutableStateFlow(0.0)
+    val positionSec = mutablePositionSec.asStateFlow()
     private val mutableLibrary = MutableStateFlow(VaultSummary())
     private val mutableLyrics = MutableStateFlow<List<LyricLine>>(emptyList())
     val lyrics = mutableLyrics.asStateFlow()
@@ -69,13 +71,13 @@ class DeviceController(context: Context) : AuraWaveController {
     private val directory = File(appContext.filesDir, "offline_audio")
     private val vault = EncryptedVault(File(appContext.filesDir, "vault/aurawave_vault.enc"))
 
-    // Battery-safe ticker: ONLY reschedules itself while player.isPlaying == true!
+    // Battery-safe ticker: ONLY updates isolated `positionSec` flow while playing (0 root UI recompositions!)
     private val tick = object : Runnable {
         override fun run() {
             val p = player
             if (p != null && p.isPlaying) {
-                updatePlayback()
-                handler.postDelayed(this, 100)
+                updatePositionOnly()
+                handler.postDelayed(this, 120)
             }
         }
     }
@@ -83,7 +85,7 @@ class DeviceController(context: Context) : AuraWaveController {
     private fun syncTicker(playing: Boolean) {
         handler.removeCallbacks(tick)
         if (playing) {
-            handler.postDelayed(tick, 100)
+            handler.postDelayed(tick, 120)
         }
     }
 
@@ -386,6 +388,17 @@ class DeviceController(context: Context) : AuraWaveController {
         else -> 0
     }
 
+    private fun updatePositionOnly() {
+        val p = player ?: return
+        val pos = p.currentPosition.coerceAtLeast(0) / 1000.0
+        mutablePositionSec.value = pos
+        val dur = p.duration.coerceAtLeast(0) / 1000.0
+        val cur = mutablePlayback.value
+        if (dur > 0.0 && kotlin.math.abs(dur - cur.durationSec) > 0.5) {
+            mutablePlayback.value = cur.copy(durationSec = dur)
+        }
+    }
+
     private fun updatePlayback() {
         val p = player ?: return
         val mediaId = p.currentMediaItem?.mediaId
@@ -393,18 +406,37 @@ class DeviceController(context: Context) : AuraWaveController {
         if (track != null && track.videoId !in lyricsByTrack) {
             ensureLyricsLoaded(track, isCurrent = true)
         } else if (track != null) {
-            mutableLyrics.value = lyricsByTrack[track.videoId].orEmpty()
-            mutableLyricsLoading.value = false
+            val cachedLines = lyricsByTrack[track.videoId].orEmpty()
+            if (mutableLyrics.value !== cachedLines) {
+                mutableLyrics.value = cachedLines
+            }
+            if (mutableLyricsLoading.value) {
+                mutableLyricsLoading.value = false
+            }
         }
+        val pos = p.currentPosition.coerceAtLeast(0) / 1000.0
+        mutablePositionSec.value = pos
         val dur = p.duration.coerceAtLeast(0) / 1000.0
-        mutablePlayback.value = PlaybackState(
-            track = track,
-            playing = p.isPlaying,
-            positionSec = p.currentPosition.coerceAtLeast(0) / 1000.0,
-            durationSec = if (dur > 0.0) dur else (track?.durationSec?.toDouble() ?: 0.0),
-            shuffle = p.shuffleModeEnabled,
-            repeatMode = repeatModeToInt(p.repeatMode)
-        )
+        val effDur = if (dur > 0.0) dur else (track?.durationSec?.toDouble() ?: 0.0)
+        val nextShuffle = p.shuffleModeEnabled
+        val nextRepeat = repeatModeToInt(p.repeatMode)
+        val prev = mutablePlayback.value
+        if (
+            prev.track != track ||
+            prev.playing != p.isPlaying ||
+            kotlin.math.abs(prev.durationSec - effDur) > 0.25 ||
+            prev.shuffle != nextShuffle ||
+            prev.repeatMode != nextRepeat
+        ) {
+            mutablePlayback.value = PlaybackState(
+                track = track,
+                playing = p.isPlaying,
+                positionSec = pos,
+                durationSec = effDur,
+                shuffle = nextShuffle,
+                repeatMode = nextRepeat
+            )
+        }
     }
 
     fun importLyrics(uri: Uri) {
@@ -452,6 +484,7 @@ class DeviceController(context: Context) : AuraWaveController {
 
         retryCounts.remove(track.videoId)
         val prevState = mutablePlayback.value
+        mutablePositionSec.value = 0.0
         mutablePlayback.value = prevState.copy(
             track = track,
             playing = false,

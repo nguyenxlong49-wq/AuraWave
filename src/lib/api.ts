@@ -112,7 +112,14 @@ export function prewarmTracks(input: Track | Track[], immediate = false) {
     return;
   }
   if (hoverTimer) window.clearTimeout(hoverTimer);
-  hoverTimer = window.setTimeout(fire, 75);
+  hoverTimer = window.setTimeout(fire, 320);
+}
+
+export function cancelHoverPrewarm() {
+  if (hoverTimer) {
+    window.clearTimeout(hoverTimer);
+    hoverTimer = null;
+  }
 }
 
 export function greeting(date = new Date()): string {

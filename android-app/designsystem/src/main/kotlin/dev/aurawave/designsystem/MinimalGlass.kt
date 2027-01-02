@@ -162,28 +162,32 @@ fun LiquidDockSurface(
 @Composable
 fun LiveEqualizerBars(playing: Boolean, modifier: Modifier = Modifier) {
     val motionEnabled = remember { ValueAnimator.areAnimatorsEnabled() }
-    val infinite = rememberInfiniteTransition(label = "eq")
-    val p1 by infinite.animateFloat(
-        initialValue = 0.35f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "eq1"
-    )
-    val p2 by infinite.animateFloat(
-        initialValue = 0.95f, targetValue = 0.3f,
-        animationSpec = infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "eq2"
-    )
-    val p3 by infinite.animateFloat(
-        initialValue = 0.45f, targetValue = 0.92f,
-        animationSpec = infiniteRepeatable(tween(370, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "eq3"
-    )
+    val bars = if (playing && motionEnabled) {
+        val infinite = rememberInfiniteTransition(label = "eq")
+        val p1 by infinite.animateFloat(
+            initialValue = 0.35f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "eq1"
+        )
+        val p2 by infinite.animateFloat(
+            initialValue = 0.95f, targetValue = 0.3f,
+            animationSpec = infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "eq2"
+        )
+        val p3 by infinite.animateFloat(
+            initialValue = 0.45f, targetValue = 0.92f,
+            animationSpec = infiniteRepeatable(tween(370, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "eq3"
+        )
+        listOf(p1, p2, p3)
+    } else {
+        listOf(0.45f, 0.72f, 0.45f)
+    }
     Row(
         modifier.height(14.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.Bottom
     ) {
-        val bars = if (playing && motionEnabled) listOf(p1, p2, p3) else listOf(0.45f, 0.72f, 0.45f)
         bars.forEach { frac ->
             Box(
                 Modifier

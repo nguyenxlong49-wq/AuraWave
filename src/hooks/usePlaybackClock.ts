@@ -39,8 +39,11 @@ export function usePlaybackProgress(duration: number) {
   const currentLabelRef = useRef<HTMLSpanElement | null>(null);
   const rangeRef = useRef<HTMLInputElement | null>(null);
   const lastSecondRef = useRef(-1);
+  const lastPctRef = useRef(-1);
 
   useEffect(() => {
+    lastSecondRef.current = -1;
+    lastPctRef.current = -1;
     const renderProgress = (time: number) => {
       const effectiveDuration = duration > 0 ? duration : 0;
       const max = effectiveDuration || 100;
@@ -48,12 +51,15 @@ export function usePlaybackProgress(duration: number) {
 
       const range = rangeRef.current;
       if (range) {
-        range.value = String(clamped);
         const pct =
           effectiveDuration > 0
             ? Math.min(100, (time / effectiveDuration) * 100)
             : 0;
-        range.style.setProperty('--pct', `${pct}%`);
+        if (Math.abs(pct - lastPctRef.current) >= 0.08 || pct === 0 || pct === 100) {
+          lastPctRef.current = pct;
+          range.value = String(clamped);
+          range.style.setProperty('--pct', `${pct.toFixed(2)}%`);
+        }
       }
 
       const label = currentLabelRef.current;

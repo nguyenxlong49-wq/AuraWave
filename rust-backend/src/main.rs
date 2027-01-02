@@ -310,31 +310,41 @@ async fn api_vault_post(
     State(state): State<SharedState>,
     Json(payload): Json<UserVaultStatePayload>,
 ) -> impl IntoResponse {
-    if let Some(favs) = payload.favorites {
-        let clean: Vec<TrackMeta> = favs
-            .into_iter()
+    let clean_favs = payload.favorites.map(|favs| {
+        favs.into_iter()
             .filter_map(sanitize_track)
             .take(500)
-            .collect();
-        let _ = state.vault.put_encrypted("favorites", &clean);
-    }
-    if let Some(recents) = payload.recent_tracks {
-        let clean: Vec<TrackMeta> = recents
+            .collect::<Vec<TrackMeta>>()
+    });
+    let clean_recents = payload.recent_tracks.map(|recents| {
+        recents
             .into_iter()
             .filter_map(sanitize_track)
             .take(50)
-            .collect();
-        let _ = state.vault.put_encrypted("recent_tracks", &clean);
-    }
-    if let Some(searches) = payload.recent_searches {
-        let clean: Vec<String> = searches
+            .collect::<Vec<TrackMeta>>()
+    });
+    let clean_searches = payload.recent_searches.map(|searches| {
+        searches
             .into_iter()
             .map(|s| sanitize_text(&s, 120))
             .filter(|s| !s.is_empty())
             .take(15)
-            .collect();
-        let _ = state.vault.put_encrypted("recent_searches", &clean);
-    }
+            .collect::<Vec<String>>()
+    });
+
+    // Offload synchronous PoloDB BSON transaction fsync off Tokio's async HTTP worker thread
+    let vault = state.vault.clone();
+    tokio::task::spawn_blocking(move || {
+        if let Some(favs) = clean_favs {
+            let _ = vault.put_encrypted("favorites", &favs);
+        }
+        if let Some(recents) = clean_recents {
+            let _ = vault.put_encrypted("recent_tracks", &recents);
+        }
+        if let Some(searches) = clean_searches {
+            let _ = vault.put_encrypted("recent_searches", &searches);
+        }
+    });
     Json(json!({ "ok": true }))
 }
 
@@ -875,7 +885,10 @@ async fn api_taste_event(
         .map(|v| v.into_iter().filter_map(sanitize_track).take(50).collect());
     payload.query = payload.query.map(|q| sanitize_text(&q, 120));
 
-    recommend::record_taste_event(&state, payload).await;
+    let st_bg = state.clone();
+    tokio::spawn(async move {
+        recommend::record_taste_event(&st_bg, payload).await;
+    });
     Json(json!({ "ok": true }))
 }
 

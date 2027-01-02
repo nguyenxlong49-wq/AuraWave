@@ -6,6 +6,7 @@
   padding: 12px;
   border-radius: var(--radius-md);
   background: transparent;
+  contain: layout style paint;
   transition: background-color 0.2s ease;
   cursor: pointer;
   text-align: left;

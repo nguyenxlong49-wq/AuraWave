@@ -1,7 +1,7 @@
 import React from 'react';
 import { Play, Pause, Check, PlusCircle, ArrowDown, Download, LoaderCircle, Trash2, BadgeCheck } from 'lucide-react';
 import { Track } from '../../types/music';
-import { prewarmTracks } from '../../lib/api';
+import { cancelHoverPrewarm, prewarmTracks } from '../../lib/api';
 import styles from './TrackRow.module.css';
 
 interface TrackRowProps {
@@ -79,6 +79,7 @@ const TrackRowComponent: React.FC<TrackRowProps> = ({
       tabIndex={0}
       className={`${styles.row} ${isCurrent ? styles.activeRow : ''}`}
       onMouseEnter={() => prewarmTracks(track)}
+      onMouseLeave={cancelHoverPrewarm}
       onClick={() => onPlay(track, playContext, collectionId)}
       onKeyDown={(e) => {
         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {

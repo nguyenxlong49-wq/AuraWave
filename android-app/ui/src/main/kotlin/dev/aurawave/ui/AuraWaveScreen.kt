@@ -57,6 +57,7 @@ import dev.aurawave.designsystem.LiveEqualizerBars
 import dev.aurawave.designsystem.MinimalGlassTokens as T
 import dev.aurawave.designsystem.liquidClickable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 
 data class Track(
     val videoId: String,
@@ -94,6 +95,7 @@ data class ScreenState(
     val current: Track? = null,
     val playing: Boolean = false,
     val positionSec: Double = 0.0,
+    val positionFlow: StateFlow<Double>? = null,
     val durationSec: Double = 0.0,
     val shuffle: Boolean = false,
     val repeatMode: Int = 0,
@@ -206,8 +208,8 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
 
     AuraWaveTheme {
         Box(Modifier.fillMaxSize().background(T.BgDeep)) {
-            // GPU-composited breathing Apple Music Dynamic Mesh Backdrop (120Hz smooth)
-            DynamicLiquidMeshBackdrop(orb1, orb2, orb3, active = state.playing || page == Page.PLAYER || page == Page.LYRICS)
+            // GPU-composited breathing Apple Music Dynamic Mesh Backdrop (only animates on PLAYER/LYRICS so list scrolling stays 0-jank 120Hz)
+            DynamicLiquidMeshBackdrop(orb1, orb2, orb3, active = state.playing && (page == Page.PLAYER || page == Page.LYRICS))
 
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -337,14 +339,18 @@ fun AuraWaveScreen(state: ScreenState, actions: ScreenActions) {
 @Composable
 private fun DynamicLiquidMeshBackdrop(orb1: Color, orb2: Color, orb3: Color, active: Boolean) {
     val motionEnabled = remember { ValueAnimator.areAnimatorsEnabled() }
-    val infinite = rememberInfiniteTransition(label = "meshDrift")
-    val drift by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "drift"
-    )
-    val shift = if (motionEnabled && active) (drift - 0.5f) * 34f else 0f
+    val shift = if (motionEnabled && active) {
+        val infinite = rememberInfiniteTransition(label = "meshDrift")
+        val drift by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse),
+            label = "drift"
+        )
+        (drift - 0.5f) * 34f
+    } else {
+        0f
+    }
 
     Canvas(Modifier.fillMaxSize()) {
         val w = size.width
@@ -850,8 +856,12 @@ private fun NowPlayingView(
     openLyrics: () -> Unit
 ) {
     val track = state.current
+    val livePosSec = if (state.positionFlow != null) {
+        val p by state.positionFlow.collectAsState()
+        p
+    } else state.positionSec
     val effDur = if (state.durationSec > 0.0) state.durationSec else (track?.durationSec?.toDouble() ?: 0.0)
-    val progress = if (effDur > 0.0) (state.positionSec / effDur).toFloat().coerceIn(0f, 1f) else 0f
+    val progress = if (effDur > 0.0) (livePosSec / effDur).toFloat().coerceIn(0f, 1f) else 0f
     val liked = track != null && state.vault.favorites.any { it.videoId == track.videoId }
     val downloading = track != null && track.videoId in state.downloadingIds
 
@@ -985,9 +995,9 @@ private fun NowPlayingView(
                     )
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatDuration(state.positionSec), color = T.Muted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    Text(formatDuration(livePosSec), color = T.Muted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                     Text("Music/AuraWave", color = T.Slate, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    Text("-${formatDuration((effDur - state.positionSec).coerceAtLeast(0.0))}", color = T.Muted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    Text("-${formatDuration((effDur - livePosSec).coerceAtLeast(0.0))}", color = T.Muted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                 }
             }
 
@@ -1057,30 +1067,14 @@ private fun NowPlayingView(
 private fun KaraokeView(state: ScreenState, actions: ScreenActions, onClose: () -> Unit) {
     val listState = rememberLazyListState()
 
-    // 60/120Hz frame-interpolated playback clock so lyrics glide smoothly on the exact beat
-    var smoothPosSec by remember(state.current?.videoId) { mutableStateOf(state.positionSec) }
-    val latestPos by rememberUpdatedState(state.positionSec)
-    val latestPlaying by rememberUpdatedState(state.playing)
+    val posState = state.positionFlow?.collectAsState()
 
-    LaunchedEffect(state.current?.videoId, state.positionSec, state.playing) {
-        smoothPosSec = state.positionSec
-        if (!state.playing) return@LaunchedEffect
-        val anchorPos = state.positionSec
-        val anchorNanos = System.nanoTime()
-        while (latestPlaying) {
-            withFrameNanos { frameNanos ->
-                val elapsedSec = (frameNanos - anchorNanos).coerceAtLeast(0L) / 1_000_000_000.0
-                val predicted = anchorPos + elapsedSec
-                // Stay tightly locked to ExoPlayer while gliding smoothly between 100ms ticks
-                smoothPosSec = if (kotlin.math.abs(predicted - latestPos) > 0.45) latestPos else predicted
-            }
+    // Derived active lyric index: ONLY recomposes KaraokeView list when the active lyric line changes (~once every 3-5s)!
+    val activeIndex by remember(state.lyrics, posState) {
+        derivedStateOf {
+            val displayPosSec = (posState?.value ?: state.positionSec) + 0.24
+            state.lyrics.indexOfLast { it.timeSec <= displayPosSec }
         }
-    }
-
-    // Gentle +0.14s melodic lead-in (Apple Music style) so line blooms right as vocals enter
-    val displayPosSec = smoothPosSec + 0.14
-    val activeIndex = remember(state.lyrics, displayPosSec) {
-        state.lyrics.indexOfLast { it.timeSec <= displayPosSec }
     }
 
     LaunchedEffect(activeIndex, state.current?.videoId) {
@@ -1689,16 +1683,32 @@ fun FloatingMiniPlayer(
                     )
                 }
             }
-            val effDur = if (state.durationSec > 0.0) state.durationSec else track.durationSec.toDouble()
-            val progress = if (effDur > 0.0) (state.positionSec / effDur).toFloat().coerceIn(0f, 1f) else 0f
-            Box(Modifier.fillMaxWidth().height(2.5.dp).background(Color.White.copy(alpha = 0.14f))) {
-                Box(
-                    Modifier.fillMaxWidth(progress).fillMaxHeight().background(
-                        Brush.horizontalGradient(listOf(T.Pearl, T.Coral))
-                    )
-                )
-            }
+            MiniPlayerProgressBar(
+                positionFlow = state.positionFlow,
+                fallbackPosSec = state.positionSec,
+                effDur = if (state.durationSec > 0.0) state.durationSec else track.durationSec.toDouble()
+            )
         }
+    }
+}
+
+@Composable
+private fun MiniPlayerProgressBar(
+    positionFlow: StateFlow<Double>?,
+    fallbackPosSec: Double,
+    effDur: Double
+) {
+    val livePos = if (positionFlow != null) {
+        val p by positionFlow.collectAsState()
+        p
+    } else fallbackPosSec
+    val progress = if (effDur > 0.0) (livePos / effDur).toFloat().coerceIn(0f, 1f) else 0f
+    Box(Modifier.fillMaxWidth().height(2.5.dp).background(Color.White.copy(alpha = 0.14f))) {
+        Box(
+            Modifier.fillMaxWidth(progress).fillMaxHeight().background(
+                Brush.horizontalGradient(listOf(T.Pearl, T.Coral))
+            )
+        )
     }
 }
 

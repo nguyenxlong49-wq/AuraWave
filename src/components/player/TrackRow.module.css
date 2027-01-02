@@ -198,7 +198,11 @@
 }
 
 
-.row { border-radius: 12px; }
+.row {
+  border-radius: 12px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
 .thumb { width: 44px; height: 44px; border-radius: 10px; border: var(--border-glass); }
 .title { font-size: 14px; font-weight: 500; }
 .artist { font-size: 12px; }

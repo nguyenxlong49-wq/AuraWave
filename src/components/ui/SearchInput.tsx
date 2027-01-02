@@ -55,8 +55,8 @@ function renderHighlighted(text: string, query: string): React.ReactNode {
   );
 }
 
-export const SearchInput: React.FC<SearchInputProps> = ({
-  value,
+const SearchInputComponent: React.FC<SearchInputProps> = ({
+  value: externalValue,
   onChange,
   onSubmit,
   onPlayTrack,
@@ -69,6 +69,39 @@ export const SearchInput: React.FC<SearchInputProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const syncTimerRef = useRef<number | null>(null);
+
+  const [value, setValue] = useState(externalValue);
+  useEffect(() => {
+    setValue(externalValue);
+  }, [externalValue]);
+
+  const emitChangeDeferred = useCallback(
+    (next: string, immediate = false) => {
+      setValue(next);
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      if (immediate) {
+        React.startTransition(() => onChange(next));
+      } else {
+        syncTimerRef.current = window.setTimeout(() => {
+          syncTimerRef.current = null;
+          React.startTransition(() => onChange(next));
+        }, 160);
+      }
+    },
+    [onChange]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+      }
+    };
+  }, []);
 
   const [isOpen, setIsOpen] = useState(false);
   const [keywords, setKeywords] = useState<string[]>([]);
@@ -283,12 +316,12 @@ export const SearchInput: React.FC<SearchInputProps> = ({
     (term: string) => {
       const clean = term.trim();
       if (!clean) return;
-      onChange(clean);
+      emitChangeDeferred(clean, true);
       saveRecentSearch(clean);
       onSubmit(clean);
       setIsOpen(false);
     },
-    [onChange, onSubmit, saveRecentSearch]
+    [emitChangeDeferred, onSubmit, saveRecentSearch]
   );
 
   const commitTrackPlay = useCallback(
@@ -365,7 +398,7 @@ export const SearchInput: React.FC<SearchInputProps> = ({
           value={value}
           onFocus={() => setIsOpen(true)}
           onChange={(e) => {
-            onChange(e.target.value);
+            emitChangeDeferred(e.target.value, false);
             setIsOpen(true);
           }}
           onKeyDown={handleKeyDown}
@@ -380,7 +413,7 @@ export const SearchInput: React.FC<SearchInputProps> = ({
             type="button"
             className={styles.clearBtn}
             onClick={() => {
-              onChange('');
+              emitChangeDeferred('', true);
               setIsOpen(true);
               inputRef.current?.focus();
             }}
@@ -444,7 +477,7 @@ export const SearchInput: React.FC<SearchInputProps> = ({
                         title="Điền lên ô tìm kiếm"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onChange(kw);
+                          emitChangeDeferred(kw, false);
                           inputRef.current?.focus();
                         }}
                       >
@@ -589,3 +622,5 @@ export const SearchInput: React.FC<SearchInputProps> = ({
     </div>
   );
 };
+
+export const SearchInput = React.memo(SearchInputComponent);

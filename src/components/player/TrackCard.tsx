@@ -1,7 +1,7 @@
 import React from 'react';
 import { Play, Pause, Download, Trash2, LoaderCircle, BadgeCheck } from 'lucide-react';
 import { Track } from '../../types/music';
-import { prewarmTracks } from '../../lib/api';
+import { cancelHoverPrewarm, prewarmTracks } from '../../lib/api';
 import styles from './TrackCard.module.css';
 
 interface TrackCardProps {
@@ -35,6 +35,7 @@ const TrackCardComponent: React.FC<TrackCardProps> = ({
       tabIndex={0}
       className={styles.card}
       onMouseEnter={() => prewarmTracks(track)}
+      onMouseLeave={cancelHoverPrewarm}
       onClick={() => onPlay(track, playContext, collectionId)}
       onKeyDown={(e) => {
         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {

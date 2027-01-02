@@ -184,20 +184,48 @@ function hydrateTrackCovers(tracks: Track[]): Track[] {
   });
 }
 
-const HorizontalCarousel: React.FC<{
+const CAROUSEL_INITIAL_ITEMS = 16;
+const CAROUSEL_CHUNK_STEP = 24;
+
+const HorizontalCarouselComponent: React.FC<{
   children: React.ReactNode;
   ariaLabel?: string;
 }> = ({ children, ariaLabel }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const allItems = useMemo(() => React.Children.toArray(children), [children]);
+  const [visibleCap, setVisibleCap] = useState(CAROUSEL_INITIAL_ITEMS);
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(true);
+
+  useEffect(() => {
+    setVisibleCap((prev) =>
+      allItems.length <= CAROUSEL_INITIAL_ITEMS
+        ? allItems.length
+        : Math.max(CAROUSEL_INITIAL_ITEMS, Math.min(prev, allItems.length))
+    );
+  }, [allItems.length]);
 
   const syncEdges = useCallback(() => {
     const el = trackRef.current;
     if (!el) return;
-    setCanLeft(el.scrollLeft > 6);
-    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 6);
-  }, []);
+    const sl = el.scrollLeft;
+    const cw = el.clientWidth;
+    const sw = el.scrollWidth;
+    setCanLeft(sl > 6);
+    setCanRight(sl + cw < sw - 6 || visibleCap < allItems.length);
+    if (visibleCap < allItems.length && sl + cw * 1.85 >= sw) {
+      setVisibleCap((prev) => Math.min(allItems.length, prev + CAROUSEL_CHUNK_STEP));
+    }
+  }, [allItems.length, visibleCap]);
+
+  const handleScroll = useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      syncEdges();
+    });
+  }, [syncEdges]);
 
   useEffect(() => {
     syncEdges();
@@ -205,16 +233,29 @@ const HorizontalCarousel: React.FC<{
     window.addEventListener('resize', syncEdges);
     return () => {
       window.clearTimeout(t);
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
       window.removeEventListener('resize', syncEdges);
     };
-  }, [children, syncEdges]);
+  }, [allItems.length, visibleCap, syncEdges]);
 
   const slideBy = (dir: -1 | 1) => {
     const el = trackRef.current;
     if (!el) return;
+    if (dir > 0 && visibleCap < allItems.length) {
+      setVisibleCap((prev) => Math.min(allItems.length, prev + CAROUSEL_CHUNK_STEP));
+    }
     const step = Math.max(360, Math.round(el.clientWidth * 0.72));
     el.scrollBy({ left: dir * step, behavior: 'smooth' });
   };
+
+  const renderedItems = useMemo(
+    () =>
+      allItems.length > visibleCap ? allItems.slice(0, visibleCap) : allItems,
+    [allItems, visibleCap]
+  );
 
   return (
     <div className={styles.carouselOuter} aria-label={ariaLabel}>
@@ -243,13 +284,15 @@ const HorizontalCarousel: React.FC<{
       <div
         ref={trackRef}
         className={styles.carouselTrack}
-        onScroll={syncEdges}
+        onScroll={handleScroll}
       >
-        {children}
+        {renderedItems}
       </div>
     </div>
   );
 };
+
+const HorizontalCarousel = React.memo(HorizontalCarouselComponent);
 
 export const App: React.FC = () => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -626,15 +669,19 @@ export const App: React.FC = () => {
     };
   }, [currentTrack?.videoId, currentTrack?.title]);
 
-  // rAF playback clock: publishes ~60Hz audio position to the external clock store.
-  // Only the leaf progress DOM + active lyric line react, never the whole App tree.
+  // ~20Hz playback clock: publishes audio position every ~48ms to the external clock store.
+  // Prevents 120-144Hz monitor rAF thrashing while keeping lyric & progress updates silky smooth.
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
-    const tick = () => {
-      const audio = audioRef.current;
-      if (audio && !audio.paused && Number.isFinite(audio.currentTime)) {
-        setPlaybackTime(audio.currentTime);
+    let lastTick = 0;
+    const tick = (now: number) => {
+      if (now - lastTick >= 48) {
+        lastTick = now;
+        const audio = audioRef.current;
+        if (audio && !audio.paused && Number.isFinite(audio.currentTime)) {
+          setPlaybackTime(audio.currentTime);
+        }
       }
       rafId = window.requestAnimationFrame(tick);
     };

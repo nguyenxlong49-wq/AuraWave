@@ -41,7 +41,9 @@ fun AuraWaveHost(
     var searchText by remember { mutableStateOf("") }
     val results by remember(searchText, library) { controller.instantSearch(searchText) }
         .collectAsState(initial = dev.aurawave.core.SearchSuggestionState(searchText))
-    val all = (library.offline + library.favorites + library.recent + results.tracks + chart + smartPlaylists.flatMap { it.tracks }).distinctBy { it.videoId }
+    val all = remember(library, results.tracks, chart, smartPlaylists) {
+        (library.offline + library.favorites + library.recent + results.tracks + chart + smartPlaylists.flatMap { it.tracks }).distinctBy { it.videoId }
+    }
     fun resolve(track: UiTrack) = all.firstOrNull { it.videoId == track.videoId }
 
     val actions = remember(controller, updater, all) {
@@ -72,43 +74,54 @@ fun AuraWaveHost(
         }
     }
 
-    val tastePool = (smartPlaylists.flatMap { it.tracks } + library.favorites + library.recent + chart.take(25))
-        .distinctBy { it.videoId }
-        .take(100)
-        .map { it.toUi() }
+    val tastePool = remember(smartPlaylists, library.favorites, library.recent, chart) {
+        (smartPlaylists.flatMap { it.tracks } + library.favorites + library.recent + chart.take(25))
+            .distinctBy { it.videoId }
+            .take(100)
+            .map { it.toUi() }
+    }
+    val trendingUi = remember(chart) { chart.map { it.toUi() } }
+    val smartPlaylistsUi = remember(smartPlaylists) {
+        smartPlaylists.map { sp ->
+            SmartPlaylistUi(
+                id = sp.id,
+                title = sp.title,
+                subtitle = sp.subtitle,
+                badge = sp.badge,
+                accentHex = sp.accentHex,
+                tracks = sp.tracks.map { it.toUi() }
+            )
+        }
+    }
+    val lyricsUi = remember(lyrics) { lyrics.map { dev.aurawave.ui.LyricLine(it.timeSec, it.text) } }
+    val vaultUi = remember(library) {
+        VaultSummary(
+            library.favorites.map { it.toUi() },
+            library.offline.map { it.toUi() },
+            library.recent.map { it.toUi() }
+        )
+    }
 
     AuraWaveScreen(
         ScreenState(
             current = playback.track?.toUi(),
             playing = playback.playing,
             positionSec = playback.positionSec,
+            positionFlow = controller.positionSec,
             durationSec = playback.durationSec,
             shuffle = playback.shuffle,
             repeatMode = playback.repeatMode,
-            lyrics = lyrics.map { dev.aurawave.ui.LyricLine(it.timeSec, it.text) },
+            lyrics = lyricsUi,
             lyricsLoading = lyricsLoading,
-            trendingVn = chart.map { it.toUi() },
+            trendingVn = trendingUi,
             chartSource = chartSource,
             chartLoading = chartLoading,
             taste = tastePool,
-            smartPlaylists = smartPlaylists.map { sp ->
-                SmartPlaylistUi(
-                    id = sp.id,
-                    title = sp.title,
-                    subtitle = sp.subtitle,
-                    badge = sp.badge,
-                    accentHex = sp.accentHex,
-                    tracks = sp.tracks.map { it.toUi() }
-                )
-            },
+            smartPlaylists = smartPlaylistsUi,
             smartRefreshing = smartRefreshing,
-            home = listOf(TasteSection("Lưu sẵn trên thiết bị", library.offline.map { it.toUi() })),
+            home = listOf(TasteSection("Lưu sẵn trên thiết bị", vaultUi.offline)),
             search = SearchSuggestionState(searchText, results.tracks.map { it.toUi() }, results.keywords),
-            vault = VaultSummary(
-                library.favorites.map { it.toUi() },
-                library.offline.map { it.toUi() },
-                library.recent.map { it.toUi() }
-            ),
+            vault = vaultUi,
             downloadingIds = downloadingIds,
             appVersion = updater?.currentVersion ?: BuildConfig.VERSION_NAME,
             updatePrompt = updateState?.let {
