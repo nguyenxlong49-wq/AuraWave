@@ -49,6 +49,22 @@ const ImmersiveLyricsComponent: React.FC<ImmersiveLyricsProps> = ({
   const effectiveDur = duration > 0 ? duration : track?.durationSec || 0;
   const { currentLabelRef, rangeRef } = usePlaybackProgress(effectiveDur);
 
+  const handleLyricsInnerClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const target = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+        '[data-lyric-idx]'
+      );
+      if (!target || !lyrics?.lines) return;
+      const idx = Number(target.dataset.lyricIdx);
+      if (Number.isInteger(idx) && idx >= 0 && idx < lyrics.lines.length) {
+        manualScrollUntilRef.current = 0;
+        setIsManualScroll(false);
+        onSeek(lyrics.lines[idx].timeSec);
+      }
+    },
+    [lyrics?.lines, onSeek]
+  );
+
   const centerActiveLine = useCallback((smooth = true) => {
     const container = scrollContainerRef.current;
     const activeEl = activeRef.current;
@@ -197,7 +213,10 @@ const ImmersiveLyricsComponent: React.FC<ImmersiveLyricsProps> = ({
           className={styles.lyricsScroll}
           onWheel={handleUserWheel}
         >
-          <div className={styles.lyricsInner}>
+          <div
+            className={styles.lyricsInner}
+            onClick={handleLyricsInnerClick}
+          >
             {lyrics?.synced && lyrics.lines.length > 0 ? (
               lyrics.lines.map((line, i) => {
                 const active = i === activeIndex;
@@ -205,14 +224,10 @@ const ImmersiveLyricsComponent: React.FC<ImmersiveLyricsProps> = ({
                   <div
                     key={`${line.timeSec}-${i}`}
                     ref={active ? activeRef : null}
+                    data-lyric-idx={i}
                     className={`${styles.line} ${
                       active ? styles.lineActive : ''
                     }`}
-                    onClick={() => {
-                      manualScrollUntilRef.current = 0;
-                      setIsManualScroll(false);
-                      onSeek(line.timeSec);
-                    }}
                   >
                     {line.text || '♪ • •'}
                   </div>

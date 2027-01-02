@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { X, Maximize2, Check, PlusCircle, Loader2 } from 'lucide-react';
 import { LyricsResponse, RightPanelMode, Track } from '../../types/music';
 import { useActiveLyricIndex } from '../../hooks/usePlaybackClock';
@@ -37,7 +37,22 @@ const LyricsPanelComponent: React.FC<LyricsPanelProps> = ({
   const activeLineRef = useRef<HTMLDivElement | null>(null);
   const manualScrollUntilRef = useRef(0);
 
-  const activeIdx = useActiveLyricIndex(lyrics);
+  const activeIdx = useActiveLyricIndex(mode === 'nowplaying' ? lyrics : null);
+
+  const handleSnippetClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const target = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+        '[data-lyric-idx]'
+      );
+      if (!target || !lyrics?.lines) return;
+      const idx = Number(target.dataset.lyricIdx);
+      if (Number.isInteger(idx) && idx >= 0 && idx < lyrics.lines.length) {
+        manualScrollUntilRef.current = 0;
+        onSeekTo(lyrics.lines[idx].timeSec);
+      }
+    },
+    [lyrics?.lines, onSeekTo]
+  );
 
   useEffect(() => {
     manualScrollUntilRef.current = 0;
@@ -180,20 +195,20 @@ const LyricsPanelComponent: React.FC<LyricsPanelProps> = ({
                       manualScrollUntilRef.current = Date.now() + 5000;
                     }}
                   >
-                    <div className={styles.lyricSnippet}>
+                    <div
+                      className={styles.lyricSnippet}
+                      onClick={handleSnippetClick}
+                    >
                       {lyrics.lines.map((line, i) => {
                         const isCurrent = i === activeIdx;
                         return (
                           <div
                             key={`${line.timeSec}-${i}`}
                             ref={isCurrent ? activeLineRef : null}
+                            data-lyric-idx={i}
                             className={`${styles.snippetLine} ${
                               isCurrent ? styles.snippetActive : ''
                             }`}
-                            onClick={() => {
-                              manualScrollUntilRef.current = 0;
-                              onSeekTo(line.timeSec);
-                            }}
                           >
                             {line.text || '♪'}
                           </div>
@@ -208,6 +223,10 @@ const LyricsPanelComponent: React.FC<LyricsPanelProps> = ({
                   >
                     <div className={styles.plainFull}>{lyrics.plainText}</div>
                   </div>
+                ) : lyrics?.source === 'instrumental' ? (
+                  <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.82)' }}>
+                    ♪ Bản nhạc hòa tấu / Không lời
+                  </p>
                 ) : (
                   <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.75)' }}>
                     Chưa có dữ liệu lời bài hát cho ca khúc này.

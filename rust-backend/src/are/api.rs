@@ -1299,7 +1299,7 @@ mod tests {
             active_downloads: Mutex::new(HashMap::new()),
             search_cache: RwLock::new(HashMap::new()),
             suggest_cache: RwLock::new(HashMap::new()),
-            lyrics_cache: RwLock::new(HashMap::new()),
+            lyrics_store: Arc::new(crate::lyrics::LyricsStore::open_in_memory()),
             known_tracks: RwLock::new(known),
             home_cache: RwLock::new(None),
             taste: RwLock::new(TasteProfile::default()),

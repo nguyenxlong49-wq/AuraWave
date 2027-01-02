@@ -176,7 +176,7 @@ pub struct AppState {
     pub active_downloads: Mutex<HashMap<String, DownloadWatchRx>>,
     pub search_cache: RwLock<HashMap<String, SearchEntry>>,
     pub suggest_cache: RwLock<HashMap<String, SuggestEntry>>,
-    pub lyrics_cache: RwLock<HashMap<String, LyricsResponse>>,
+    pub lyrics_store: Arc<crate::lyrics::LyricsStore>,
     pub known_tracks: RwLock<HashMap<String, TrackMeta>>,
     pub home_cache: RwLock<Option<HomeCacheEntry>>,
     pub taste: RwLock<TasteProfile>,

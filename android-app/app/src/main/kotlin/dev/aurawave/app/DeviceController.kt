@@ -54,8 +54,13 @@ class DeviceController(context: Context) : AuraWaveController {
     private val mutableDownloading = MutableStateFlow<Set<String>>(emptySet())
     val downloading = mutableDownloading.asStateFlow()
 
-    private val lyricsByTrack = mutableMapOf<String, List<LyricLine>>()
-    private val lyricRequests = mutableSetOf<String>()
+    private val lyricsByTrack: MutableMap<String, List<LyricLine>> = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, List<LyricLine>>(256, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<LyricLine>>?): Boolean =
+                size > 256
+        }
+    )
+    private val lyricRequests: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
     override val playback = mutablePlayback.asStateFlow()
     override val library = mutableLibrary.asStateFlow()
 
@@ -364,12 +369,17 @@ class DeviceController(context: Context) : AuraWaveController {
         }
         if (!lyricRequests.add(track.videoId)) return
         scope.launch {
-            val lines = LrcLibClient.find(track)
-            lyricsByTrack[track.videoId] = lines
-            lyricRequests.remove(track.videoId)
-            if (mutablePlayback.value.track?.videoId == track.videoId) {
-                mutableLyrics.value = lines
-                mutableLyricsLoading.value = false
+            try {
+                val lines = LrcLibClient.find(track)
+                if (lines.isNotEmpty()) {
+                    lyricsByTrack[track.videoId] = lines
+                }
+                if (mutablePlayback.value.track?.videoId == track.videoId) {
+                    mutableLyrics.value = lines
+                    mutableLyricsLoading.value = false
+                }
+            } finally {
+                lyricRequests.remove(track.videoId)
             }
         }
     }

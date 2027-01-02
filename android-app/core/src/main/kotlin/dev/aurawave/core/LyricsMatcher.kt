@@ -16,14 +16,16 @@ object LyricsMatcher {
 
     fun cleanQueryTitle(title: String): String {
         return applyAliases(title)
+            .replace('\u2013', '-')
+            .replace('\u2014', '-')
             .substringBefore(" | ")
             .substringBefore(" // ")
             .replace(Regex("""\([^)]*\)|\[[^]]*]"""), " ")
-            .replace(Regex("""(?i)\b(ft\.?|feat\.?|featuring)\b.*$"""), " ")
-            .replace(Regex("""(?i)-\s*skynote.*$"""), " ")
+            .replace(Regex("""(?i)\b(ft\.?|feat\.?|featuring|cùng với)\b.*$"""), " ")
+            .replace(Regex("""(?i)-\s*(skynote|nhạc trẻ|mới nhất|bài hát).*$"""), " ")
             .replace(Regex("""(?i)official (music video|audio|lyric video|mv)|\bmv\b"""), " ")
             .replace(Regex("""\s+"""), " ")
-            .trim()
+            .trim(' ', '-', '\'', '"')
     }
 
     fun cleanLeadArtist(artist: String): String {

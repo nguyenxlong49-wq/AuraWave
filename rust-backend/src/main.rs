@@ -1030,6 +1030,8 @@ async fn main() {
         .await
         .expect("Failed to initialize AuraWave Recommendation Engine (ARE)");
 
+    let lyrics_store = Arc::new(lyrics::LyricsStore::open(&data_dir));
+
     let state: SharedState = Arc::new(AppState {
         http,
         vault,
@@ -1051,7 +1053,7 @@ async fn main() {
         active_downloads: Mutex::new(HashMap::new()),
         search_cache: RwLock::new(HashMap::new()),
         suggest_cache: RwLock::new(HashMap::new()),
-        lyrics_cache: RwLock::new(HashMap::new()),
+        lyrics_store,
         known_tracks: RwLock::new(initial_known),
         home_cache: RwLock::new(None),
         taste: RwLock::new(initial_taste),

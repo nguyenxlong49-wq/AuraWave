@@ -43,6 +43,11 @@ import {
   fetchAreSurfaceTracks,
 } from './lib/areApi';
 import {
+  fetchTrackLyrics,
+  getCachedTrackLyrics,
+  prefetchTrackLyrics,
+} from './lib/lyricsClient';
+import {
   buildShuffledIds,
   navBack,
   navForward,
@@ -615,34 +620,68 @@ export const App: React.FC = () => {
     };
   }, [refreshCacheList]);
 
-  // Fetch synced karaoke lyrics whenever currentTrack changes
+  // Fetch synced karaoke lyrics whenever active track identity changes (0ms client LRU hit + singleflight + abort on rapid skip)
+  const activeLyricsVideoId = currentTrack?.videoId ?? '';
+  const activeLyricsTitle = currentTrack?.title ?? '';
+  const activeLyricsArtist = currentTrack?.artist ?? '';
+  const activeLyricsDurSec = currentTrack?.durationSec ?? 0;
+
   useEffect(() => {
-    if (!currentTrack) return;
+    if (!activeLyricsVideoId && !activeLyricsTitle) return;
+    const lookup = {
+      videoId: activeLyricsVideoId,
+      title: activeLyricsTitle,
+      artist: activeLyricsArtist,
+      durationSec: activeLyricsDurSec,
+    };
+
+    const cachedHit = getCachedTrackLyrics(lookup);
+    if (cachedHit) {
+      setLyrics(cachedHit);
+      setLyricsLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
     let cancelled = false;
     setLyricsLoading(true);
     setLyrics(null);
 
-    const params = new URLSearchParams({
-      videoId: currentTrack.videoId,
-      title: currentTrack.title,
-      artist: currentTrack.artist,
-      duration: String(Math.round(duration || currentTrack.durationSec || 0)),
-    });
-
-    apiFetch(`/api/lyrics?${params.toString()}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: LyricsResponse | null) => {
+    fetchTrackLyrics(lookup, { signal: controller.signal })
+      .then((data) => {
         if (!cancelled && data) setLyrics(data);
       })
-      .catch(() => {})
       .finally(() => {
         if (!cancelled) setLyricsLoading(false);
       });
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [currentTrack]);
+  }, [
+    activeLyricsVideoId,
+    activeLyricsTitle,
+    activeLyricsArtist,
+    activeLyricsDurSec,
+  ]);
+
+  // Silently prefetch next queue track's lyrics 1.2s after playback settles for 0ms transition display
+  useEffect(() => {
+    if (!activeLyricsVideoId || queue.length < 2) return;
+    const timer = window.setTimeout(() => {
+      const upcoming = stepQueueNext(
+        queue,
+        activeLyricsVideoId,
+        shuffle,
+        shuffledIds
+      );
+      if (upcoming && upcoming.videoId !== activeLyricsVideoId) {
+        prefetchTrackLyrics(upcoming);
+      }
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [activeLyricsVideoId, queue, shuffle, shuffledIds]);
 
   // ARE Surface 4: Similar Songs dynamically synced to currentTrack
   useEffect(() => {
